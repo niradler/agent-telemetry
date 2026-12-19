@@ -15,6 +15,22 @@ receivers:
         auth: { authenticator: bearertokenauth }
 
 processors:
+  # One device label for every agent: host.name. Codex cannot set resource attributes, so the client puts the
+  # device name in Codex's `environment` (resource attribute `env`) and this copies it over.
+  transform/device:
+    error_mode: ignore
+    trace_statements:
+      - context: resource
+        statements:
+          - set(attributes["host.name"], attributes["env"]) where attributes["env"] != nil and IsMatch(attributes["service.name"], "^codex")
+    metric_statements:
+      - context: resource
+        statements:
+          - set(attributes["host.name"], attributes["env"]) where attributes["env"] != nil and IsMatch(attributes["service.name"], "^codex")
+    log_statements:
+      - context: resource
+        statements:
+          - set(attributes["host.name"], attributes["env"]) where attributes["env"] != nil and IsMatch(attributes["service.name"], "^codex")
   memory_limiter:
     check_interval: 5s
     limit_percentage: 80
@@ -37,6 +53,6 @@ exporters:
 service:
   extensions: [bearertokenauth, health_check]
   pipelines:
-    traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [clickhouse] }
-    logs:    { receivers: [otlp], processors: [memory_limiter, batch], exporters: [clickhouse] }
-    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [clickhouse] }
+    traces:  { receivers: [otlp], processors: [memory_limiter, transform/device, batch], exporters: [clickhouse] }
+    logs:    { receivers: [otlp], processors: [memory_limiter, transform/device, batch], exporters: [clickhouse] }
+    metrics: { receivers: [otlp], processors: [memory_limiter, transform/device, batch], exporters: [clickhouse] }

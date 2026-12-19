@@ -25,6 +25,10 @@
 | `otel_logs` | Events. Claude event name in `LogAttributes['event.name']` |
 | `otel_metrics_sum`, `_gauge`, `_histogram`, `_exponential_histogram`, `_summary` | Metrics. Claude: `claude_code.token.usage`, `cost.usage`, `active_time.total`, `session.count`, ... |
 
+Every OTel row carries the device in `ResourceAttributes['host.name']` (Claude Code sets it from the client;
+for Codex the collector copies Codex's `env`, which the client sets to the device name). Transcripts use the `host`
+column with the same values.
+
 Join live data to transcripts on `session_id = SpanAttributes['session.id']`.
 
 ## Counting notes

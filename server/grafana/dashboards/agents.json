@@ -542,7 +542,7 @@
       "uid": "clickhouse"
      },
      "editorType": "sql",
-     "rawSql": "SELECT sum(cost_usd) FROM agents.claude_llm_requests WHERE $__timeFilter(ts)",
+     "rawSql": "SELECT sum(cost_usd) FROM agents.claude_llm_requests WHERE host IN (${host:singlequote}) AND $__timeFilter(ts)",
      "format": 1,
      "queryType": "table"
     }
@@ -577,7 +577,7 @@
       "uid": "clickhouse"
      },
      "editorType": "sql",
-     "rawSql": "SELECT count() FROM agents.claude_llm_requests WHERE $__timeFilter(ts)",
+     "rawSql": "SELECT count() FROM agents.claude_llm_requests WHERE host IN (${host:singlequote}) AND $__timeFilter(ts)",
      "format": 1,
      "queryType": "table"
     }
@@ -605,7 +605,7 @@
       "uid": "clickhouse"
      },
      "editorType": "sql",
-     "rawSql": "SELECT avg(success) FROM agents.claude_tool_runs WHERE $__timeFilter(ts)",
+     "rawSql": "SELECT avg(success) FROM agents.claude_tool_runs WHERE host IN (${host:singlequote}) AND $__timeFilter(ts)",
      "format": 1,
      "queryType": "table"
     }
@@ -639,7 +639,7 @@
       "uid": "clickhouse"
      },
      "editorType": "sql",
-     "rawSql": "SELECT $__timeInterval(ts) AS time, model, sum(cost_usd) AS cost FROM agents.claude_llm_requests WHERE $__timeFilter(ts) GROUP BY time, model ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(ts) AS time, model, sum(cost_usd) AS cost FROM agents.claude_llm_requests WHERE host IN (${host:singlequote}) AND $__timeFilter(ts) GROUP BY time, model ORDER BY time",
      "format": 0,
      "queryType": "timeseries"
     }
@@ -680,7 +680,7 @@
       "uid": "clickhouse"
      },
      "editorType": "sql",
-     "rawSql": "SELECT $__timeInterval(ts) AS time, quantile(0.5)(ttft_ms) AS ttft_p50, quantile(0.95)(ttft_ms) AS ttft_p95, quantile(0.5)(duration_ms) AS duration_p50, quantile(0.95)(duration_ms) AS duration_p95 FROM agents.claude_llm_requests WHERE $__timeFilter(ts) GROUP BY time ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(ts) AS time, quantile(0.5)(ttft_ms) AS ttft_p50, quantile(0.95)(ttft_ms) AS ttft_p95, quantile(0.5)(duration_ms) AS duration_p50, quantile(0.95)(duration_ms) AS duration_p95 FROM agents.claude_llm_requests WHERE host IN (${host:singlequote}) AND $__timeFilter(ts) GROUP BY time ORDER BY time",
      "format": 0,
      "queryType": "timeseries"
     }
@@ -714,7 +714,7 @@
       "uid": "clickhouse"
      },
      "editorType": "sql",
-     "rawSql": "SELECT tool_name, count() AS runs, countIf(NOT success) AS errors, round(avg(duration_ms)) AS avg_ms, groupUniqArray(3)(error_class) AS error_classes FROM agents.claude_tool_runs WHERE $__timeFilter(ts) GROUP BY tool_name ORDER BY errors DESC, runs DESC",
+     "rawSql": "SELECT tool_name, count() AS runs, countIf(NOT success) AS errors, round(avg(duration_ms)) AS avg_ms, groupUniqArray(3)(error_class) AS error_classes FROM agents.claude_tool_runs WHERE host IN (${host:singlequote}) AND $__timeFilter(ts) GROUP BY tool_name ORDER BY errors DESC, runs DESC",
      "format": 1,
      "queryType": "table"
     }
@@ -754,7 +754,7 @@
       "uid": "clickhouse"
      },
      "editorType": "sql",
-     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, count() AS spans FROM otel.otel_traces WHERE ServiceName LIKE 'codex%' AND $__timeFilter(Timestamp) GROUP BY time ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(Timestamp) AS time, count() AS spans FROM otel.otel_traces WHERE ResourceAttributes['host.name'] IN (${host:singlequote}) AND ServiceName LIKE 'codex%' AND $__timeFilter(Timestamp) GROUP BY time ORDER BY time",
      "format": 0,
      "queryType": "timeseries"
     }
@@ -782,7 +782,7 @@
       "uid": "clickhouse"
      },
      "editorType": "sql",
-     "rawSql": "SELECT MetricName, count() AS points, max(TimeUnix) AS last FROM merge('otel','^otel_metrics_') WHERE ServiceName LIKE 'codex%' AND $__timeFilter(TimeUnix) GROUP BY MetricName ORDER BY points DESC",
+     "rawSql": "SELECT MetricName, count() AS points, max(TimeUnix) AS last FROM merge('otel','^otel_metrics_') WHERE ResourceAttributes['host.name'] IN (${host:singlequote}) AND ServiceName LIKE 'codex%' AND $__timeFilter(TimeUnix) GROUP BY MetricName ORDER BY points DESC",
      "format": 1,
      "queryType": "table"
     }
@@ -1132,7 +1132,7 @@
       "uid": "clickhouse"
      },
      "editorType": "sql",
-     "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, MetricName, sum(Value) AS value FROM otel.otel_metrics_sum WHERE ServiceName='claude-code' AND $__timeFilter(TimeUnix) GROUP BY time, MetricName ORDER BY time",
+     "rawSql": "SELECT $__timeInterval(TimeUnix) AS time, MetricName, sum(Value) AS value FROM otel.otel_metrics_sum WHERE ResourceAttributes['host.name'] IN (${host:singlequote}) AND ServiceName='claude-code' AND $__timeFilter(TimeUnix) GROUP BY time, MetricName ORDER BY time",
      "format": 0,
      "queryType": "timeseries"
     }
