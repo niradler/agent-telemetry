@@ -1,0 +1,112 @@
+version: "2"
+
+run:
+  timeout: 5m
+  tests: true
+
+issues:
+  max-issues-per-linter: 0
+  max-same-issues: 0
+
+linters:
+  default: none
+  enable:
+    - govet
+    - staticcheck
+    - unused
+    - errcheck
+    - errorlint
+    - nilerr
+    - forcetypeassert
+    - copyloopvar
+    - durationcheck
+    - ineffassign
+    - gocritic
+    - revive
+    - misspell
+    - predeclared
+    - errname
+    - bidichk
+    - asciicheck
+    - gocyclo
+    - nestif
+    - funlen
+    - perfsprint
+    - unconvert
+    - gosec
+    - bodyclose
+    - noctx
+    - containedctx
+    - sqlclosecheck
+    - rowserrcheck
+    - sloglint
+    - thelper
+    - usetesting
+    - modernize
+    - intrange
+    - usestdlibvars
+    - exhaustive
+    - nolintlint
+
+  settings:
+    errcheck:
+      check-type-assertions: false
+      exclude-functions:
+        - (*database/sql.DB).Close
+        - (*database/sql.Tx).Rollback
+        - (*database/sql.Rows).Close
+        - (io.Closer).Close
+        - (*os.File).Close
+        - os.Remove
+        - io.WriteString
+    exhaustive:
+      default-signifies-exhaustive: true
+    funlen:
+      lines: 100
+      statements: 60
+    gocyclo:
+      min-complexity: 25
+    nestif:
+      min-complexity: 6
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+    revive:
+      rules:
+        - name: exported
+          disabled: true
+        - name: package-comments
+          disabled: true
+    gosec:
+      excludes:
+        - G104
+        - G204
+        - G304
+        - G702
+        - G703
+    sloglint:
+      kv-only: true
+
+  exclusions:
+    presets:
+      - std-error-handling
+    rules:
+      - path: internal/history/
+        linters: [gosec]
+        text: "G202|G117"
+      - path: _test\.go
+        linters:
+          - funlen
+          - gosec
+          - forcetypeassert
+          - errcheck
+          - noctx
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/niradler/agent-telemetry
