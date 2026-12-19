@@ -27,3 +27,8 @@ Same as [macOS](macos.md#checks), with logs from `journalctl --user` or `docker 
 - 2026-12-19, Ubuntu 24.04: a shell started from inside an agent session inherits that session's variables; to test
   Claude Code telemetry from such a shell, unset `CLAUDE_CODE_*` session variables first.
 - Verified on the server host itself (device on the same machine, no tunnel), Claude Code 2.1 and Codex 0.177.
+- 2026-12-19, Ubuntu 24.04, otelcol-contrib 0.142.0 (linux_amd64), Claude Code 2.1.353, Codex 0.177.4: verified the
+  local relay as a systemd user unit (download and checksum, `validate`, `enable --now`), the Docker tee proxy
+  recreated with the relay as its target, and a live Codex prompt arriving with `host.name = box`. Disk queue check:
+  data sent to a relay whose upstream was down survived a relay shutdown and arrived after restart, with `host.name`
+  added by the relay.
