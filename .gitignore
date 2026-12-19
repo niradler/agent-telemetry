@@ -3,3 +3,11 @@ server/.env
 *.bak
 __pycache__/
 certs/
+/agent-telemetry
+/*.exe
+*.duckdb*
+*.sqlite*
+agent-telemetry.json
+.gateway/
+.gateway-*
+*.gateway.sha256

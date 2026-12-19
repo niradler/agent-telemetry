@@ -8,7 +8,7 @@ cd server
 ```
 
 `setup.sh` copies `.env.example` to `.env` with random secrets (first run only), runs `docker compose up -d`, and
-applies the schema with `./migrate.sh`. It prints the endpoint, token and ingest password for devices.
+applies the schema with `./migrate.sh`. It keeps credentials in server/.env. Provision secrets through SSH or your credential manager.
 
 ## Accepting other devices
 

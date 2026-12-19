@@ -2,6 +2,15 @@
 CREATE DATABASE IF NOT EXISTS otel;
 CREATE DATABASE IF NOT EXISTS agents;
 
+CREATE TABLE IF NOT EXISTS agents.gateway_batches
+(
+    id String, received Int64, agent LowCardinality(String),
+    signal LowCardinality(String), records UInt64, payload String
+)
+ENGINE = ReplacingMergeTree
+ORDER BY (agent, signal, received, id)
+TTL toDateTime(received) + INTERVAL 30 DAY;
+
 -- One row per transcript line (Claude Code, Codex), from every device.
 CREATE TABLE IF NOT EXISTS agents.transcript_events
 (
@@ -151,3 +160,22 @@ LEFT JOIN (SELECT source, session_id, sum(lines_added) lines_added, sum(lines_re
            FROM agents.code_edits GROUP BY source, session_id) e USING (source, session_id)
 LEFT JOIN (SELECT source, session_id, count() commits FROM agents.commits GROUP BY source, session_id) cm USING (source, session_id)
 LEFT JOIN (SELECT source, session_id, uniqExact(pr_url) prs FROM agents.pull_requests GROUP BY source, session_id) pr USING (source, session_id);
+
+-- Content-free historical activity, separate from sensitive transcript imports.
+CREATE TABLE IF NOT EXISTS agents.history_events
+(
+    agent LowCardinality(String),
+    session_key String,
+    event_id String,
+    ts Int64,
+    kind LowCardinality(String),
+    input_tokens UInt64,
+    output_tokens UInt64,
+    cache_read UInt64,
+    cache_write UInt64,
+    tools UInt64,
+    prompts UInt64,
+    imported_at DateTime64(3) DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(imported_at)
+ORDER BY (agent, session_key, event_id);

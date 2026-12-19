@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "agents": [
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "destinations": [
+    {
+      "name": "local",
+      "type": "sqlite",
+      "path": "history.sqlite"
+    },
+    {
+      "type": "duckdb",
+      "name": "analytics",
+      "path": "history.duckdb",
+      "retentionDays": 30
+    },
+    {
+      "type": "clickhouse",
+      "name": "archive",
+      "endpoint": "http://127.0.0.1:8123",
+      "user": "telemetry_ingest",
+      "passwordEnv": "CLICKHOUSE_INGEST_PASSWORD"
+    }
+  ]
+}

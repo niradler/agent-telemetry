@@ -1,0 +1,239 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Agent Telemetry",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "port": {
+      "type": "integer",
+      "minimum": 1024,
+      "maximum": 65535
+    },
+    "bufferMiB": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65536
+    },
+    "device": {
+      "type": "string",
+      "maxLength": 128
+    },
+    "agents": {
+      "type": "array",
+      "items": {
+        "enum": [
+          "claude",
+          "codex",
+          "opencode"
+        ]
+      },
+      "minItems": 1,
+      "uniqueItems": true
+    },
+    "events": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string",
+        "maxLength": 256
+      }
+    },
+    "keep": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1
+    },
+    "redact": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "minItems": 1
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "agent": {
+            "enum": [
+              "claude",
+              "codex",
+              "opencode"
+            ]
+          },
+          "event": {
+            "type": "string",
+            "minLength": 1
+          },
+          "add": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 256
+            }
+          }
+        },
+        "required": [
+          "add"
+        ]
+      }
+    },
+    "destinations": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$"
+          },
+          "type": {
+            "enum": [
+              "sqlite",
+              "duckdb",
+              "clickhouse",
+              "otlp"
+            ]
+          },
+          "agents": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "claude",
+                "codex",
+                "opencode"
+              ]
+            },
+            "minItems": 1,
+            "uniqueItems": true
+          },
+          "signals": {
+            "type": "array",
+            "items": {
+              "enum": [
+                "logs",
+                "traces",
+                "metrics"
+              ]
+            },
+            "minItems": 1
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "redact": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "minItems": 1
+          },
+          "attributes": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 256
+            }
+          },
+          "path": {
+            "type": "string",
+            "minLength": 1
+          },
+          "retentionDays": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 36500
+          },
+          "endpoint": {
+            "type": "string",
+            "minLength": 1,
+            "format": "uri"
+          },
+          "tokenEnv": {
+            "type": "string",
+            "minLength": 1
+          },
+          "user": {
+            "type": "string",
+            "minLength": 1
+          },
+          "passwordEnv": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "name",
+          "type"
+        ],
+        "oneOf": [
+          {
+            "properties": {
+              "type": {
+                "enum": [
+                  "sqlite",
+                  "duckdb"
+                ]
+              }
+            },
+            "required": [
+              "path"
+            ]
+          },
+          {
+            "properties": {
+              "type": {
+                "const": "clickhouse"
+              }
+            },
+            "required": [
+              "endpoint",
+              "user",
+              "passwordEnv"
+            ]
+          },
+          {
+            "properties": {
+              "type": {
+                "const": "otlp"
+              }
+            },
+            "required": [
+              "endpoint"
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "required": [
+    "version",
+    "agents",
+    "destinations"
+  ]
+}

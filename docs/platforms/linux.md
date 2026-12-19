@@ -1,6 +1,8 @@
 # Linux
 
-## Prerequisites
+See the [Go gateway](../gateway.md). The Go integration suite passed in Linux amd64 Docker. User login and agent sessions on Linux still need verification.
+
+## Python client prerequisites
 
 - Python 3.9+, systemd with user services (`systemctl --user`). For units to run without a login session, enable
   lingering: `loginctl enable-linger $USER`.

@@ -4,5 +4,6 @@ providers:
     folder: Agents
     type: file
     allowUiUpdates: true
+    updateIntervalSeconds: 15
     options:
       path: /var/lib/grafana/dashboards

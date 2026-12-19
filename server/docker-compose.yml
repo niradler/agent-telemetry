@@ -10,8 +10,11 @@ services:
     image: clickhouse/clickhouse-server:25.8
     restart: unless-stopped
     logging: *logging
-    env_file: .env
     environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_RO_PASSWORD: ${CLICKHOUSE_RO_PASSWORD}
+      CLICKHOUSE_INGEST_PASSWORD: ${CLICKHOUSE_INGEST_PASSWORD}
       CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
     ports:
       - "${BIND_ADDR:-127.0.0.1}:8123:8123"   # HTTP: importer (telemetry_ingest), SQL
@@ -24,7 +27,7 @@ services:
     ulimits:
       nofile: { soft: 262144, hard: 262144 }
     healthcheck:
-      test: ["CMD-SHELL", "clickhouse-client --user \"$$CLICKHOUSE_USER\" --password \"$$CLICKHOUSE_PASSWORD\" -q 'SELECT 1'"]
+      test: ["CMD-SHELL", "clickhouse-client --user \"$$CLICKHOUSE_USER\" -q 'SELECT 1'"]
       interval: 5s
       retries: 30
 
@@ -33,7 +36,11 @@ services:
     restart: unless-stopped
     logging: *logging
     command: ["--config=/etc/otelcol/config.yaml"]
-    env_file: .env
+    environment:
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD}
+      OTLP_TOKEN: ${OTLP_TOKEN}
+      RETENTION_HOURS: ${RETENTION_HOURS}
     volumes:
       - ./collector/config.yaml:/etc/otelcol/config.yaml:ro
     ports:
@@ -46,8 +53,8 @@ services:
     image: grafana/grafana:12.3.0
     restart: unless-stopped
     logging: *logging
-    env_file: .env
     environment:
+      CLICKHOUSE_RO_PASSWORD: ${CLICKHOUSE_RO_PASSWORD}
       GF_INSTALL_PLUGINS: grafana-clickhouse-datasource
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD}
@@ -59,7 +66,8 @@ services:
       - "${GRAFANA_BIND_ADDR:-127.0.0.1}:${GRAFANA_PORT:-3001}:3000"
     volumes:
       - grafana-data:/var/lib/grafana
-      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./grafana/provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
     depends_on:
       clickhouse: { condition: service_healthy }
