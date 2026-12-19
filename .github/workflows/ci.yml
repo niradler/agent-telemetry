@@ -1,0 +1,89 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CGO_ENABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: UCRT MinGW for DuckDB
+        if: runner.os == 'Windows'
+        id: msys2
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+      - name: Put UCRT GCC first on PATH
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: '"${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append'
+      - run: go build ./...
+      - run: go test -race -count=1 ./...
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v10
+        with:
+          version: v2.16.0
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.9"
+      - run: python -m py_compile client/agent-telemetry client/import_transcripts.py client/proxy/tee_otlp.py scripts/*.py
+
+  e2e:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Start the server stack
+        working-directory: server
+        run: ./setup.sh
+      - name: Live end-to-end test
+        run: |
+          set -a; . server/.env; set +a
+          AGENT_TELEMETRY_E2E_OTLP=http://127.0.0.1:4318 \
+          AGENT_TELEMETRY_E2E_OTLP_TOKEN="$OTLP_TOKEN" \
+          AGENT_TELEMETRY_E2E_CLICKHOUSE=http://127.0.0.1:8123 \
+          AGENT_TELEMETRY_E2E_CLICKHOUSE_USER=telemetry_ro \
+          AGENT_TELEMETRY_E2E_CLICKHOUSE_PASSWORD="$CLICKHOUSE_RO_PASSWORD" \
+          AGENT_TELEMETRY_E2E_INGEST_PASSWORD="$CLICKHOUSE_INGEST_PASSWORD" \
+          make e2e
+      - name: Stack logs
+        if: failure()
+        working-directory: server
+        run: docker compose logs --no-color --tail 200
