@@ -18,6 +18,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -45,6 +46,10 @@ UNIT = "agent-telemetry-import"
 LAUNCHD_LABEL = "io.agent-telemetry.import"
 LAUNCHD_PROXY_LABEL = "io.agent-telemetry.proxy"
 IS_MAC = platform.system() == "Darwin"
+TUNNEL_LABEL = "io.agent-telemetry.tunnel"
+TUNNEL_UNIT = "agent-telemetry-tunnel"
+# local port -> server port; local ports are high to avoid clashing with services on the device
+TUNNEL_PORTS = {"otlp": (14318, 4318), "ingest": (18123, 8123), "grafana": (13001, 3001)}
 BAK = ".bak-agent-telemetry"
 
 
@@ -379,6 +384,96 @@ def remove_proxy(cfg):
         say("  tee proxy stopped")
 
 
+# ---------------------------------------------------------------- server over ssh
+def ssh_base(host):
+    return [shutil.which("ssh") or "/usr/bin/ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", host]
+
+
+def read_server_env(host, server_dir):
+    """Read server/.env over ssh. Values stay in memory and go only to the config files setup writes."""
+    remote = server_dir.rstrip("/") + "/.env"
+    cmd = "cat ~/" + shlex.quote(remote[2:]) if remote.startswith("~/") else "cat " + shlex.quote(remote)
+    r = run(ssh_base(host) + [cmd], check=False)
+    if r.returncode != 0:
+        raise SystemExit(f"Could not read {remote} on {host}: {r.stderr.strip()[:200]}")
+    env = {}
+    for line in r.stdout.splitlines():
+        k, sep, v = line.partition("=")
+        if sep and k.strip() and not k.lstrip().startswith("#"):
+            env[k.strip()] = v.strip()
+    return env
+
+
+def tunnel_args(host):
+    args = ssh_base(host)[:1] + ["-N", "-o", "BatchMode=yes", "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3",
+                                 "-o", "ExitOnForwardFailure=yes"]
+    for local, remote in TUNNEL_PORTS.values():
+        args += ["-L", f"127.0.0.1:{local}:localhost:{remote}"]
+    return args + [host]
+
+
+def install_tunnel(cfg, dry):
+    host = cfg["server_ssh"]
+    if dry:
+        say(f"  would start ssh tunnel to {host}: " + ", ".join(f"{l}->{r}" for l, r in TUNNEL_PORTS.values()))
+        return
+    args = tunnel_args(host)
+    if IS_MAC:
+        plist = HOME / f"Library/LaunchAgents/{TUNNEL_LABEL}.plist"
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        log = HOME / "Library/Logs/agent-telemetry-tunnel.log"
+        arr = "".join(f"<string>{x}</string>" for x in args)
+        plist.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>{TUNNEL_LABEL}</string>
+  <key>ProgramArguments</key><array>{arr}</array>
+  <key>KeepAlive</key><true/><key>RunAtLoad</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>{log}</string>
+  <key>StandardErrorPath</key><string>{log}</string>
+</dict></plist>
+""")
+        run(["launchctl", "unload", str(plist)], check=False)
+        run(["launchctl", "load", "-w", str(plist)])
+    else:
+        unit = HOME / f".config/systemd/user/{TUNNEL_UNIT}.service"
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        unit.write_text("[Unit]\nDescription=agent-telemetry ssh tunnel to the server\nAfter=network-online.target\n\n"
+                        f"[Service]\nExecStart={' '.join(shlex.quote(x) for x in args)}\nRestart=always\nRestartSec=10\n\n"
+                        "[Install]\nWantedBy=default.target\n")
+        env = dict(os.environ)
+        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        run(["systemctl", "--user", "daemon-reload"], env=env)
+        run(["systemctl", "--user", "enable", "--now", f"{TUNNEL_UNIT}.service"], env=env)
+        run(["systemctl", "--user", "restart", f"{TUNNEL_UNIT}.service"], env=env)
+    for _ in range(30):
+        if port_open(TUNNEL_PORTS["otlp"][0]):
+            break
+        time.sleep(1)
+    else:
+        raise SystemExit(f"ssh tunnel to {host} did not open 127.0.0.1:{TUNNEL_PORTS['otlp'][0]}; "
+                         f"check `ssh -o BatchMode=yes {host} true` and the tunnel log.")
+    say(f"  tunnel: ssh {host}, local " + ", ".join(f"{k} {l}" for k, (l, _) in TUNNEL_PORTS.items()))
+
+
+def remove_tunnel():
+    if IS_MAC:
+        plist = HOME / f"Library/LaunchAgents/{TUNNEL_LABEL}.plist"
+        if plist.exists():
+            run(["launchctl", "unload", str(plist)], check=False)
+            plist.unlink()
+            say("  tunnel removed")
+    else:
+        unit = HOME / f".config/systemd/user/{TUNNEL_UNIT}.service"
+        if unit.exists():
+            env = dict(os.environ)
+            env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+            run(["systemctl", "--user", "disable", "--now", f"{TUNNEL_UNIT}.service"], check=False, env=env)
+            unit.unlink()
+            say("  tunnel removed")
+
+
 # ---------------------------------------------------------------- checks
 def check_otlp(cfg):
     req = urllib.request.Request(cfg["otlp_endpoint"].rstrip("/") + "/v1/traces", data=b"{}", method="POST",
@@ -412,8 +507,33 @@ def check_ingest(cfg):
 # ---------------------------------------------------------------- commands
 def cmd_setup(a):
     cfg = read_json(CONFIG)
-    endpoint = a.otlp_endpoint or cfg.get("otlp_endpoint") or input("OTLP endpoint (http://HOST:4318): ").strip()
-    token = a.otlp_token or cfg.get("otlp_token") or getpass.getpass("OTLP token: ").strip()
+    if a.server_ssh is not None:
+        cfg["server_ssh"] = a.server_ssh
+    if a.tunnel is not None:
+        cfg["tunnel"] = a.tunnel
+    if cfg.get("tunnel") and not cfg.get("server_ssh"):
+        raise SystemExit("--tunnel needs --server-ssh HOST")
+    server_env = {}
+    if a.server_dir:
+        if not cfg.get("server_ssh"):
+            raise SystemExit("--server-dir needs --server-ssh HOST")
+        server_env = read_server_env(cfg["server_ssh"], a.server_dir)
+        missing = [k for k in ("OTLP_TOKEN", "CLICKHOUSE_INGEST_PASSWORD") if not server_env.get(k)]
+        if missing:
+            raise SystemExit(f"{a.server_dir}/.env on {cfg['server_ssh']} lacks {', '.join(missing)}")
+        say(f"  read OTLP token and ingest password from {cfg['server_ssh']}:{a.server_dir}/.env")
+    if cfg.get("tunnel"):
+        install_tunnel(cfg, a.dry_run)
+        tunnel_otlp = f"http://127.0.0.1:{TUNNEL_PORTS['otlp'][0]}"
+        tunnel_ingest = f"http://127.0.0.1:{TUNNEL_PORTS['ingest'][0]}"
+    else:
+        tunnel_otlp = tunnel_ingest = None
+    endpoint = a.otlp_endpoint or tunnel_otlp or cfg.get("otlp_endpoint") or input("OTLP endpoint (http://HOST:4318): ").strip()
+    token = a.otlp_token or server_env.get("OTLP_TOKEN") or cfg.get("otlp_token") or getpass.getpass("OTLP token: ").strip()
+    if a.ingest_password is None and server_env.get("CLICKHOUSE_INGEST_PASSWORD"):
+        a.ingest_password = server_env["CLICKHOUSE_INGEST_PASSWORD"]
+    if a.ingest_url is None and tunnel_ingest:
+        a.ingest_url = tunnel_ingest
     default_ingest = f"{urllib.parse.urlparse(endpoint).scheme}://{host_of(endpoint)}:8123"
     cfg.update({
         "otlp_endpoint": endpoint.rstrip("/"),
@@ -472,6 +592,9 @@ def cmd_status(_a):
     say(f"agents:   {', '.join(cfg.get('agents', []))}")
     say(f"OTLP:     {cfg['otlp_endpoint']} -> {check_otlp(cfg)}")
     say(f"ingest:   {cfg['ingest_url']} -> {check_ingest(cfg)}")
+    if cfg.get("tunnel"):
+        say(f"tunnel:   ssh {cfg['server_ssh']} {'up' if port_open(TUNNEL_PORTS['otlp'][0]) else 'DOWN'}; "
+            f"Grafana at http://127.0.0.1:{TUNNEL_PORTS['grafana'][0]}")
     say(f"roots:    {', '.join(r['agent'] + ':' + r['path'] + (':' + r['device'] if r.get('device') else '') for r in cfg.get('roots', []))}")
     if cfg.get("tee_hosts"):
         up = port_open(cfg["tee_port"])
@@ -493,6 +616,7 @@ def cmd_uninstall(_a):
         remove_gemini_like(name)
     remove_timer()
     remove_proxy(cfg)
+    remove_tunnel()
     say(f"Done. Config kept in {CONF_DIR} (delete it to forget the server and token).")
 
 
@@ -516,6 +640,11 @@ def main():
                    help="extra transcript folder to ship, e.g. claude:/backup/.claude/projects:laptop")
     s.add_argument("--no-timer", action="store_true", help="do not install the importer timer")
     s.add_argument("--force", action="store_true", help="replace an existing unmanaged Codex [otel] table")
+    s.add_argument("--server-ssh", metavar="HOST", help="ssh alias of the server (for --server-dir and --tunnel)")
+    s.add_argument("--server-dir", metavar="DIR", help="server/ folder on that host; read the token and ingest password from its .env")
+    s.add_argument("--tunnel", dest="tunnel", action="store_true", default=None,
+                   help="keep an ssh tunnel to --server-ssh (launchd/systemd) and send through it")
+    s.add_argument("--no-tunnel", dest="tunnel", action="store_false")
     s.add_argument("--dry-run", action="store_true")
     s.set_defaults(fn=cmd_setup)
     sub.add_parser("status", help="show config and check the connection").set_defaults(fn=cmd_status)

@@ -27,17 +27,16 @@ git clone <this repo> && cd agent-telemetry/server
 ./setup.sh                      # prints the values devices need
 ```
 
-On each device:
+On each device, if you can ssh to the server (secrets are read over ssh, traffic goes through a managed tunnel):
 
 ```bash
 cd agent-telemetry/client
-./agent-telemetry setup \
-  --otlp-endpoint http://SERVER:4318 \
-  --otlp-token <OTLP_TOKEN> \
-  --ingest-password <CLICKHOUSE_INGEST_PASSWORD> \
-  --device laptop
+./agent-telemetry setup --server-ssh SERVER --server-dir PATH/TO/agent-telemetry/server --tunnel --device laptop
 ./agent-telemetry status
 ```
+
+Or pass `--otlp-endpoint`, `--otlp-token` and `--ingest-password` directly. Agents setting up a device: read
+[AGENTS.md](AGENTS.md) first.
 
 Open Grafana at `http://SERVER:3001` (dashboard "Coding agents").
 
@@ -48,6 +47,7 @@ Open Grafana at `http://SERVER:3001` (dashboard "Coding agents").
 | [docs/architecture.md](docs/architecture.md) | Components, data flow, what each agent sends |
 | [docs/server.md](docs/server.md) | Running the server, exposing it to devices safely, upgrades, retention |
 | [docs/client.md](docs/client.md) | Device setup options, extra transcript folders, uninstall |
+| [docs/platforms/](docs/platforms/) | macOS and Linux specifics, checks, known issues |
 | [docs/agents.md](docs/agents.md) | Per-agent support and what gets configured |
 | [docs/tee-proxy.md](docs/tee-proxy.md) | Keep a copy of telemetry that an organization policy sends elsewhere |
 | [docs/data-model.md](docs/data-model.md) | Tables and views |

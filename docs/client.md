@@ -1,8 +1,16 @@
 # Client
 
-`client/agent-telemetry` is a single stdlib Python 3 script. It works on Linux and macOS.
+`client/agent-telemetry` is a single stdlib Python 3 script. It works on Linux and macOS; see [platforms/](platforms/) for per-OS details.
 
 ## Setup
+
+With ssh access to the server (no secrets to copy):
+
+```bash
+./agent-telemetry setup --server-ssh HOST --server-dir PATH/TO/server --tunnel --device NAME
+```
+
+Or with explicit values:
 
 ```bash
 ./agent-telemetry setup --otlp-endpoint http://SERVER:4318 --otlp-token TOKEN --ingest-password PASS --device NAME
@@ -20,6 +28,9 @@
 | `--tee-hosts` | telemetry hosts to copy through the local tee proxy, see [tee-proxy.md](tee-proxy.md) |
 | `--extra-root AGENT:PATH[:DEVICE]` | another transcript folder to ship, repeatable |
 | `--force` | replace an existing Codex `[otel]` table that this tool did not write |
+| `--server-ssh HOST` | ssh alias of the server |
+| `--server-dir DIR` | the server's `server/` folder; token and ingest password are read from its `.env` over ssh |
+| `--tunnel` | keep a persistent ssh tunnel (launchd or systemd) to `--server-ssh` and send through it (local ports 14318, 18123, 13001) |
 | `--dry-run` | show what would change |
 
 Setup re-runs safely: it keeps earlier answers in `~/.config/agent-telemetry/config.json` and only changes what you pass.
