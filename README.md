@@ -1,89 +1,101 @@
 # agent-telemetry
 
-Collect coding-agent telemetry locally, forward it to your observability stack, or do both. The Go gateway can run without Docker. The optional server combines the OpenTelemetry Collector, ClickHouse and prebuilt Grafana dashboards.
+[![Go Version](https://img.shields.io/github/go-mod/go-version/niradler/agent-telemetry)](https://go.dev/) [![License](https://img.shields.io/github/license/niradler/agent-telemetry)](./LICENSE) [![CI](https://img.shields.io/github/actions/workflow/status/niradler/agent-telemetry/ci.yml?branch=main)](https://github.com/niradler/agent-telemetry/actions/workflows/ci.yml)
+
+Collect telemetry from Claude Code, Codex CLI and OpenCode on the machine where they run, strip anything private, and keep it locally, forward it to your observability stack, or both. An optional self-hosted server adds ClickHouse, an OpenTelemetry Collector and prebuilt Grafana dashboards.
+
+```mermaid
+flowchart LR
+  A[Claude Code<br/>Codex CLI<br/>OpenCode] -- OTLP/HTTP<br/>loopback + key --> G[agent-telemetry serve<br/>privacy filter<br/>disk queue]
+  G --> L[(SQLite / DuckDB)]
+  G -- OTLP/HTTP --> C[OTel Collector]
+  G -- HTTP --> K[(ClickHouse)]
+  C --> K --> D[Grafana]
+  H[existing sessions on disk] -- agent-telemetry history --> L & K
+```
+
+## Getting started
+
+Build from source with Go 1.27.5 or newer, CGO enabled and a C compiler (DuckDB is linked statically; Windows needs UCRT MinGW-w64, see [Windows](docs/platforms/windows.md)).
+
+```bash
+git clone https://github.com/niradler/agent-telemetry && cd agent-telemetry
+make build        # or: go build -o agent-telemetry ./cmd/agent-telemetry
+```
+
+Put the binary on PATH, then work from a private directory outside the repository:
+
+```bash
+agent-telemetry init              # writes agent-telemetry.json
+agent-telemetry apply --dry-run   # shows the Claude Code / Codex settings it will change
+agent-telemetry apply
+agent-telemetry serve             # or: agent-telemetry install, to start at login
+```
+
+Start a fresh Claude Code or Codex session (OpenCode: `agent-telemetry opencode`), then:
+
+```bash
+agent-telemetry status            # per-route delivered, pending, failures
+agent-telemetry report            # local history and model request summary
+```
+
+Already have sessions on disk? Import their counters once: `agent-telemetry history --dry-run`, then `agent-telemetry history --to local`.
+
+## Features
 
 | Agent | Logs | Traces | Native metrics |
 |---|---|---|---|
 | Claude Code | Yes | Yes | Yes |
 | Codex CLI | Yes | Yes | Yes |
-| OpenCode | Yes | Yes | Use derived span counts and durations |
+| OpenCode | Yes | Yes | Derived from span counts and durations |
 
-## Start locally
+- **Private by default.** Log bodies, span events, links and incoming resource attributes are dropped; only an allowlist of scalar attributes (model, tokens, cost, durations, tool name, error class, session id) survives. Per-route `redact` removes more. Details: [privacy and failure behavior](docs/gateway.md#privacy-and-failure-behavior).
+- **Durable delivery.** Each request is filtered, then committed to a SQLite queue for every selected route before the agent gets a 200. Per-route workers retry with backoff and resume after a restart.
+- **Routes.** SQLite for live SQL, DuckDB for analytics, OTLP/HTTP for any collector, direct ClickHouse. Each route can select agents, signals and named events, and add or redact attributes.
+- **History import.** Claude Code projects, Codex sessions and OpenCode's database become usage rows (tokens, tools, prompts) with hashed session ids and no conversation text.
+- **Login service.** `install` registers a macOS LaunchAgent, a Linux systemd user unit or a Windows logon task.
+- **Reversible agent config.** `apply` backs up and fingerprints each agent file; `restore` puts it back and refuses if it changed since.
 
-[Build and setup](docs/gateway.md) · [JSON example](examples/local.json) · [IT configuration](examples/hybrid.json) · [Storage choices](docs/storage.md) · [Windows](docs/platforms/windows.md)
+Configuration reference: [docs/gateway.md](docs/gateway.md) · [local example](examples/local.json) · [hybrid example](examples/hybrid.json) · [JSON Schema](examples/schema.json) · [storage choices](docs/storage.md)
 
-With the Go binary on PATH, run these commands in a private directory outside the repository.
+### Optional server
 
-```sh
-agent-telemetry init
-agent-telemetry apply --dry-run
-agent-telemetry apply
-agent-telemetry serve
-```
-
-Start a fresh Claude Code or Codex session in another terminal, or use `agent-telemetry opencode` from the config directory. Check `agent-telemetry status` for pending deliveries and `agent-telemetry report` for local history.
-
-Choose SQLite for concurrent local SQL, DuckDB for analytics, or send to one or more OTLP/HTTP and ClickHouse destinations. Select agents, signals and named events per route. The gateway strips log bodies and filters attributes before writing the disk queue. Review [privacy and delivery limits](docs/gateway.md#privacy-and-failure-behavior) before collecting real data.
-
-**Already have sessions?** [Import history](docs/gateway.md#import-existing-sessions) before starting the gateway. Preview with `agent-telemetry history --dry-run` and write to a selected database with `agent-telemetry history --to local`. The Session history dashboard shows usage across all three agents without copying conversation text.
-
-## Optional server
-
-Run `./setup.sh` in `server/` on a Docker host with Bash and OpenSSL. Keep the generated .env private. Open [Grafana](http://127.0.0.1:3001/d/agent-gateway) with the generated admin credentials. Provision OTLP_TOKEN securely in the gateway environment and use the collector route from the hybrid example. The direct-storage dashboard panel requires the optional clickhouse route.
-
-## Existing Python client and transcript workflow
-
-Collect metrics, traces and full session transcripts from your coding agents (Claude Code, Codex, Gemini CLI, Qwen Code)
-on every device into one self-hosted stack: ClickHouse for storage, an OpenTelemetry Collector for ingest, Grafana for
-dashboards, and read-only MCP access so agents can query their own history.
-
-```
-agents ─► local relay (disk queue) ─┐  OTLP (metrics, logs, traces, bearer token)
-                                    ├──────────────────────────► OTel Collector ─┐
-transcripts on disk ─► importer ────┘  insert-only user                          ├─► ClickHouse ─► Grafana, MCP
-                                       ────────────────────────► ClickHouse HTTP ┘
-```
-
-- **server/**: run once on an always-on machine. `./setup.sh` generates secrets, starts the stack, applies the schema.
-- **client/**: run on every device. `agent-telemetry setup` takes the server address and token, configures each agent,
-  runs a local relay that queues live telemetry on disk while the server is unreachable, ships transcripts every 5 minutes, and can run a local tee proxy for agents whose telemetry is pinned elsewhere.
-
-No secrets live in this repo. Server secrets are generated into `server/.env`; device settings go to
-`~/.config/agent-telemetry/config.json` (mode 600).
-
-### Python setup
-
-On the server:
+On a Docker host with Bash and OpenSSL:
 
 ```bash
-git clone <this repo> && cd agent-telemetry/server
-./setup.sh                      # keeps credentials in server/.env
+cd server && ./setup.sh     # generates server/.env, starts the stack, applies the schema
 ```
 
-On each device, if you can ssh to the server (secrets are read over ssh, traffic goes through a managed tunnel):
+Point a gateway route at the collector with `OTLP_TOKEN` from `server/.env` (see the [hybrid example](examples/hybrid.json)) and open Grafana on port 3001. Running and exposing the server: [docs/server.md](docs/server.md).
 
-```bash
-cd agent-telemetry/client
-./agent-telemetry setup --server-ssh SERVER --server-dir PATH/TO/agent-telemetry/server --tunnel --device laptop
-./agent-telemetry status
-```
+### Python client (tunnels and full transcripts)
 
-Or pass `--otlp-endpoint`, `--otlp-token` and `--ingest-password` directly. Agents setting up a device: read
-[AGENTS.md](AGENTS.md) first.
+`client/agent-telemetry` is the original device CLI. It manages an ssh tunnel to the server, a local relay with a disk queue, a transcript shipper for full session text (Claude Code, Codex, Gemini CLI, Qwen Code) and an optional tee proxy. It can run next to the Go gateway on the same device, as long as only one of them configures each agent. See [docs/client.md](docs/client.md) and, for agents setting up a device, [AGENTS.md](AGENTS.md).
 
-Open Grafana at `http://SERVER:3001` (dashboard "Coding agents").
-
-## Docs
+### Docs
 
 | Doc | What |
 |---|---|
+| [docs/gateway.md](docs/gateway.md) | Go gateway setup, configuration, privacy, local SQL, verification |
 | [docs/architecture.md](docs/architecture.md) | Components, data flow, what each agent sends |
-| [docs/server.md](docs/server.md) | Running the server, exposing it to devices safely, upgrades, retention |
-| [docs/client.md](docs/client.md) | Device setup options, extra transcript folders, uninstall |
-| [docs/platforms/](docs/platforms/) | macOS and Linux specifics, checks, known issues |
+| [docs/server.md](docs/server.md) | Running the server, exposing it safely, upgrades, retention |
+| [docs/client.md](docs/client.md) | Python client setup, transcript folders, uninstall |
+| [docs/platforms/](docs/platforms/) | macOS, Linux and Windows specifics and known issues |
 | [docs/agents.md](docs/agents.md) | Per-agent support and what gets configured |
-| [docs/tee-proxy.md](docs/tee-proxy.md) | Keep a copy of telemetry that an organization policy sends elsewhere |
-| [docs/data-model.md](docs/data-model.md) | Tables and views |
-| [docs/queries.md](docs/queries.md) | Example queries and insights |
-| [docs/mcp.md](docs/mcp.md) | ClickHouse and Grafana MCP servers for agents |
+| [docs/data-model.md](docs/data-model.md) · [docs/queries.md](docs/queries.md) | Tables, views and example queries |
+| [docs/mcp.md](docs/mcp.md) | Read-only ClickHouse and Grafana MCP access for agents |
 | [docs/security.md](docs/security.md) | What is collected, where secrets live, network exposure |
+| [docs/tee-proxy.md](docs/tee-proxy.md) | Keep a copy of telemetry an organization policy sends elsewhere |
+
+## Contributing
+
+```bash
+make check     # golangci-lint, go test -race, govulncheck
+make e2e       # live test against a running server, see docs/gateway.md#verification
+```
+
+Layout: `cmd/agent-telemetry` is the CLI; `internal/` holds `config`, `pipeline` (privacy filter), `gateway` (receiver and queue), `sink`, `history`, `agentconfig`, `service`, `report`, `store`, `state`; `e2e/` is the live test; `server/` is the Docker stack; `client/` is the Python CLI. Platform-specific behavior is documented in `docs/platforms/` under "Known issues", with the date and version it was seen on. Never commit secrets, hostnames or personal paths.
+
+## License
+
+[MIT](LICENSE)

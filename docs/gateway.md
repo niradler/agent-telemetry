@@ -7,7 +7,7 @@ Run the gateway on the developer's machine. Use a private directory outside your
 Build from the repository root with Go 1.27.5 or a newer patched toolchain, CGO enabled and a C/C++ compiler. DuckDB on Windows x64 requires UCRT MinGW-w64 on PATH. See [DuckDB compiler requirements](https://github.com/duckdb/duckdb-go#windows).
 
 ```sh
-go build -trimpath -ldflags="-s -w" -o agent-telemetry .
+make build          # or: go build -trimpath -ldflags="-s -w" -o agent-telemetry ./cmd/agent-telemetry
 ```
 
 On Windows use `-o agent-telemetry.exe`. Put the binary on PATH. From your private directory, run `agent-telemetry init` or copy [local.json](../examples/local.json) to `agent-telemetry.json`. Select only agents you use.
@@ -73,7 +73,7 @@ Direct clickhouse uses HTTP endpoint, user and passwordEnv. It writes sanitized 
 
 The Go client accepts authenticated loopback OTLP/HTTP JSON and protobuf including gzip. The receiver key is stored in .gateway and managed agent config. Do not share those files. Limit access to the current user. A local unattended service should run with a private home. Do not expose the port remotely.
 
-The gateway discards log bodies, span events, links, status messages, exemplars and incoming resource/scope metadata. It keeps names, IDs, timestamps, numeric measurements and a [scalar attribute allowlist](../pipeline.go). Names and permitted attributes may identify a session or leak application data. Review new emitters and custom labels before forwarding. This is not a general-purpose secret detector. Full transcripts are outside this pipeline. The legacy Python importer remains a separate sensitive-data opt-in workflow with its own credentials and retention.
+The gateway discards log bodies, span events, links, status messages, exemplars and incoming resource/scope metadata. It keeps names, IDs, timestamps, numeric measurements and a [scalar attribute allowlist](../internal/pipeline/pipeline.go). Names and permitted attributes may identify a session or leak application data. Review new emitters and custom labels before forwarding. This is not a general-purpose secret detector. Full transcripts are outside this pipeline. The legacy Python importer remains a separate sensitive-data opt-in workflow with its own credentials and retention.
 
 A 200 acknowledges filtering and a durable SQLite transaction for every selected route. Independent workers retry failures with backoff. A restart resumes delivery. A crash after upstream acceptance can duplicate an export. Local tables deduplicate by batch ID. Use FINAL on direct ClickHouse reads. OTLP partial rejection retains the entire batch, so accepted records may be replayed. Failed batches retry indefinitely, including invalid credentials. Inspect status and the bounded .gateway/gateway.log. Restore the original target to drain inactive routes. New filters do not change previously queued data.
 
@@ -104,4 +104,28 @@ The gateway refuses unmanaged Codex OTEL blocks or conflicting Claude endpoints/
 
 ## Extending
 
-Add a destination type to validation and the JSON Schema, implement Send and Close in a Sink, register it in openSink, and add delivery, recovery, authentication and privacy tests. Keep credentials outside the batch. Prefer OTLP for additional remote systems. New agent support must include an isolated session test and evidence of each signal.
+Add a destination type to `internal/config` validation and the JSON Schema, implement Send and Close in a `sink.Sink`, register it in `sink.Open`, and add delivery, recovery, authentication and privacy tests. Keep credentials outside the batch. Prefer OTLP for additional remote systems. New agent support must include an isolated session test and evidence of each signal.
+
+## Verification
+
+| Check | Command | Where it ran |
+|---|---|---|
+| Unit and integration tests with the race detector | `make test` | macOS arm64, Linux amd64, Windows amd64 |
+| Lint and vulnerability scan | `make lint vuln` | macOS arm64, CI |
+| Live end-to-end against a real collector and ClickHouse | `make e2e` with the variables below | macOS arm64 against a remote stack over ssh, CI against the compose stack |
+| Three agents in foreground sessions | logs and spans from all three, native metrics from Claude Code and Codex, OpenCode `LLM.stream` timing | Windows amd64 |
+| History parity across SQLite, DuckDB and ClickHouse | `scripts/compare_history.py` from the database directory (Python 3.12, duckdb, `CLICKHOUSE_RO_PASSWORD`); `scripts/history_snapshot.py` counts distinct session IDs independently | Windows amd64 |
+
+`make e2e` runs `e2e/` against a live server. It skips unless these are set:
+
+| Variable | Value |
+|---|---|
+| `AGENT_TELEMETRY_E2E_OTLP` | Collector OTLP/HTTP base URL, e.g. `http://127.0.0.1:4318` |
+| `AGENT_TELEMETRY_E2E_OTLP_TOKEN` | `OTLP_TOKEN` from `server/.env` |
+| `AGENT_TELEMETRY_E2E_CLICKHOUSE` | ClickHouse HTTP URL, e.g. `http://127.0.0.1:8123` |
+| `AGENT_TELEMETRY_E2E_CLICKHOUSE_USER` / `_PASSWORD` | `telemetry_ro` and `CLICKHOUSE_RO_PASSWORD` |
+| `AGENT_TELEMETRY_E2E_INGEST_PASSWORD` | optional, `CLICKHOUSE_INGEST_PASSWORD`; adds the direct ClickHouse route and a history import |
+
+The test builds the binary, runs `serve` with a unique `custom.run` label and `host.name = e2e`, sends Claude Code logs, spans and metrics, and waits for each in `otel.*`. It fails if a log body or a non-allowlisted attribute reaches the server. Rows it writes stay on that server under `host.name = e2e`.
+
+Not yet verified: login-service restart on each OS, multi-user installs, and long outages at queue capacity.
