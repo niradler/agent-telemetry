@@ -26,6 +26,8 @@
       <networks><ip>::/0</ip></networks>
       <grants>
         <query>GRANT INSERT ON agents.transcript_events</query>
+        <query>GRANT INSERT ON agents.gateway_batches</query>
+        <query>GRANT INSERT ON agents.history_events</query>
       </grants>
     </telemetry_ingest>
   </users>

@@ -1,0 +1,107 @@
+# Go gateway
+
+Run the gateway on the developer's machine. Use a private directory outside your checkout for the JSON file, receiver key, queue and databases. One directory represents one installation. Use local storage with user-only permissions and disk encryption. Windows files inherit the directory ACL. Local databases and queued data are plaintext.
+
+## First run
+
+Build from the repository root with Go 1.27.5 or a newer patched toolchain, CGO enabled and a C/C++ compiler. DuckDB on Windows x64 requires UCRT MinGW-w64 on PATH. See [DuckDB compiler requirements](https://github.com/duckdb/duckdb-go#windows).
+
+```sh
+go build -trimpath -ldflags="-s -w" -o agent-telemetry .
+```
+
+On Windows use `-o agent-telemetry.exe`. Put the binary on PATH. From your private directory, run `agent-telemetry init` or copy [local.json](../examples/local.json) to `agent-telemetry.json`. Select only agents you use.
+
+```sh
+agent-telemetry validate
+agent-telemetry apply --dry-run
+agent-telemetry apply --non-interactive
+agent-telemetry serve
+```
+
+Start a fresh Claude Code or Codex session. Start OpenCode through `agent-telemetry opencode` from the config directory, or use `agent-telemetry opencode --config /path/to/agent-telemetry.json -- run "Hello"` from your project. The launcher uses a private standalone server and process environment. It leaves the shared OpenCode service and other sessions alone. Plain `opencode` does not opt in.
+
+Run `agent-telemetry status --json` for queue bytes, pending batches, failed attempts, delivered records and last success. These are persisted counters, not a process liveness check. Run `agent-telemetry report` for local history, including model span summaries when connected. Allow time for agent flushing. A metric record is one metric descriptor and can contain multiple samples.
+
+## Import existing sessions
+
+Run this once before starting the gateway, or stop it first. Preview reads selected agents locally. Writing requires explicit database names. For the [local example](../examples/local.json) use
+
+```sh
+agent-telemetry history --dry-run
+agent-telemetry history --to local
+agent-telemetry report
+```
+
+For [all three databases](../examples/history.json) provision CLICKHOUSE_INGEST_PASSWORD and run the current server migration before importing.
+
+```sh
+agent-telemetry history --config history.json --dry-run --to local,analytics,archive
+agent-telemetry history --config history.json --to local,analytics,archive
+```
+
+Open **Coding agents · Session history** in Grafana. The dashboard uses agents.history_events FINAL. Embedded databases expose history_events directly. History import does not require an OTLP endpoint or agent reconfiguration. It sends no raw messages, titles, file paths or tool arguments. Hashed session identifiers and precise event times still permit correlation. Treat the tables as private. History persists until explicitly managed by the owner, independently of the live batch retention window.
+
+The importer scans Claude projects, Codex sessions and archived_sessions, and OpenCode's SQLite message and session tables in read-only mode. It honors CLAUDE_CONFIG_DIR, CODEX_HOME and XDG_DATA_HOME. Newer OpenCode session rows take precedence over overlapping legacy rows. Select only unfiltered database routes. The agents restriction on each destination applies. Named event and signal filters target live telemetry and cannot be translated to these historical records.
+
+Rerunning scans the source files again. Local upserts and ClickHouse replacement keys prevent duplicate counts for stable source IDs and line positions. This is an additive import. It does not reconcile deleted or rewritten source records. Stop the source agents for an exact cutoff. A partially written line or malformed record can prevent import. Retry after it is complete. A failed multi-store import may have committed earlier destinations. Rerun it to finish. Memory use grows with the number of normalized records.
+
+Usage is agent-reported. Claude message IDs and Codex response IDs are counted once where available. The first Codex session header owns the file. Forks can repeat earlier activity. OpenCode counters are session totals attributed to the start date. User records can include generated messages. Do not infer invoices from these numbers.
+
+## IT configuration
+
+All commands accept `--config file.json`. Relative storage paths resolve beside that file. Provision the file as trusted administrator policy, with one writable private state directory per user. Apply as the user who runs the agents. Configure service environment credentials separately. The gateway never reads a .env file. Validate before applying. Unknown configuration keys fail validation.
+
+[Hybrid example](../examples/hybrid.json) · [JSON Schema](../examples/schema.json)
+
+| Key | Meaning |
+|---|---|
+| version, agents | Version 1 and a nonempty selection of claude, codex, opencode |
+| device | Optional host.name alias. The real hostname is omitted by default |
+| port, bufferMiB | IPv4 loopback port 14320, shared queue budget 256 MiB |
+| events | Exact OTLP names across signals. Logs use eventName or event.name/event_name. Spans and metrics use name. Omit for all |
+| attributes | String metadata under custom.*. Use literals or `${env:TEAM_NAME}` for non-sensitive labels. Never reference credentials |
+| rules | Optional agent and event matches. add attaches custom attributes to records or metric data points |
+| keep, redact | Extra allowed scalar attribute keys and denied keys. Redaction takes priority. Use custom.team to suppress that label |
+| destinations | Up to 16 unique named routes. Each may restrict agents, signals and events and add attributes or redact more fields |
+
+Local types are sqlite and duckdb with path and retentionDays (30 by default, swept on writes approximately hourly). OTLP sends binary OTLP/HTTP to endpoint plus /v1/logs, /v1/traces and /v1/metrics with an optional bearer token from tokenEnv. Use TLS except on loopback. For Datadog, use an OTLP-enabled local Datadog Agent or configure a Collector exporter. Vendor-specific protocols have not been tested.
+
+Direct clickhouse uses HTTP endpoint, user and passwordEnv. It writes sanitized batches to agents.gateway_batches with a 30-day TTL. Apply server migrations first. Use the Collector route for the standard otel tables and Grafana panels. Direct storage is optional. Selecting both intentionally stores two representations.
+
+## Privacy and failure behavior
+
+The Go client accepts authenticated loopback OTLP/HTTP JSON and protobuf including gzip. The receiver key is stored in .gateway and managed agent config. Do not share those files. Limit access to the current user. A local unattended service should run with a private home. Do not expose the port remotely.
+
+The gateway discards log bodies, span events, links, status messages, exemplars and incoming resource/scope metadata. It keeps names, IDs, timestamps, numeric measurements and a [scalar attribute allowlist](../pipeline.go). Names and permitted attributes may identify a session or leak application data. Review new emitters and custom labels before forwarding. This is not a general-purpose secret detector. Full transcripts are outside this pipeline. The legacy Python importer remains a separate sensitive-data opt-in workflow with its own credentials and retention.
+
+A 200 acknowledges filtering and a durable SQLite transaction for every selected route. Independent workers retry failures with backoff. A restart resumes delivery. A crash after upstream acceptance can duplicate an export. Local tables deduplicate by batch ID. Use FINAL on direct ClickHouse reads. OTLP partial rejection retains the entire batch, so accepted records may be replayed. Failed batches retry indefinitely, including invalid credentials. Inspect status and the bounded .gateway/gateway.log. Restore the original target to drain inactive routes. New filters do not change previously queued data.
+
+The budget counts payload plus an allowance per delivery. SQLite files, WAL and logs need additional space. A full shared queue returns 503 to all matching new traffic. Three active uploads are permitted, with 429 on saturation and a 4 MiB compressed and expanded limit per request. Agents may discard data on rejection or while the local receiver itself is down. Use an upstream persistent Collector queue for outages beyond the Collector.
+
+## Local SQL
+
+SQLite in WAL mode supports live readers. DuckDB allows one writer process. Use the built-in report while running, then stop the gateway before opening DuckDB externally. Both engines expose the same views.
+
+```sql
+SELECT agent, name, count(*) AS points, max(sample) AS peak
+FROM gateway_samples GROUP BY agent, name ORDER BY points DESC;
+
+SELECT agent, name, count(*) AS calls, avg(duration_ms) AS mean_ms
+FROM gateway_inference GROUP BY agent, name;
+
+SELECT agent, name, count(*) AS events
+FROM gateway_events GROUP BY agent, name;
+```
+
+gateway_spans contains all spans. gateway_inference selects Claude model requests and OpenCode LLM.stream spans. These are derived counts and durations. OpenCode exports logs and traces, with no native metrics observed. Codex request events appear in gateway_events. Histogram details and original sanitized envelopes remain available via details and gateway_batches.payload. Respect metric temporality before adding counter values.
+
+## Lifecycle
+
+`install` registers per-user startup using a Windows logon task, Linux systemd user service, or macOS LaunchAgent. Test foreground operation first. Login services may lack environment variables available in a terminal. `uninstall` disables startup on Windows and Linux or unloads the current macOS job. Retained service files and databases are not erased. Stop running processes before changing configuration. Use `restore` with the original agents selected to restore backed-up settings. If the agent file changed independently, the gateway refuses to overwrite it. Inspect the adjacent .gateway.bak file. Writes are atomic per file, not across files. Previously absent settings restore to empty settings.
+
+The gateway refuses unmanaged Codex OTEL blocks or conflicting Claude endpoints/headers. Keep existing managed policy intact. The [legacy client](client.md) remains available for SSH tunnels, transcript imports and explicitly authorized tee setups. Do not run two configurators against the same agent.
+
+## Extending
+
+Add a destination type to validation and the JSON Schema, implement Send and Close in a Sink, register it in openSink, and add delivery, recovery, authentication and privacy tests. Keep credentials outside the batch. Prefer OTLP for additional remote systems. New agent support must include an isolated session test and evidence of each signal.

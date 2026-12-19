@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "agents": [
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "device": "dev-workstation",
+  "bufferMiB": 256,
+  "attributes": {
+    "team": "engineering"
+  },
+  "redact": [
+    "session.id",
+    "conversation.id"
+  ],
+  "rules": [
+    {
+      "agent": "claude",
+      "event": "api_request",
+      "add": {
+        "category": "inference"
+      }
+    }
+  ],
+  "destinations": [
+    {
+      "type": "duckdb",
+      "name": "analytics",
+      "path": "history.duckdb",
+      "retentionDays": 30
+    },
+    {
+      "type": "otlp",
+      "name": "collector",
+      "endpoint": "http://127.0.0.1:4318",
+      "tokenEnv": "OTLP_TOKEN"
+    },
+    {
+      "type": "clickhouse",
+      "name": "archive",
+      "endpoint": "http://127.0.0.1:8123",
+      "user": "telemetry_ingest",
+      "passwordEnv": "CLICKHOUSE_INGEST_PASSWORD",
+      "signals": [
+        "metrics"
+      ]
+    }
+  ]
+}

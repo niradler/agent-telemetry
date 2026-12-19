@@ -1,6 +1,8 @@
 # macOS
 
-## Prerequisites
+See the [Go gateway](../gateway.md). The Go LaunchAgent and agent sessions still need verification on macOS.
+
+## Python client prerequisites
 
 - Python 3.9+ (`python3 --version`; Xcode Command Line Tools provide it).
 - For the tee proxy: `brew install mitmproxy`. On macOS the proxy runs natively, not in Docker, because Docker Desktop

@@ -1,0 +1,181 @@
+{
+  "uid": "agent-gateway",
+  "title": "Agent gateway · Live telemetry",
+  "schemaVersion": 40,
+  "version": 1,
+  "refresh": "30s",
+  "time": {
+    "from": "now-24h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "API request events and OpenCode LLM streams (derived)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 9,
+        "x": 0,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(Timestamp) AS time, ServiceName AS agent, count() AS requests FROM (SELECT Timestamp, ServiceName FROM otel.otel_logs WHERE $__timeFilter(Timestamp) AND LogAttributes['event.name'] IN ('api_request','codex.api_request') UNION ALL SELECT Timestamp, ServiceName FROM otel.otel_traces WHERE $__timeFilter(Timestamp) AND ServiceName='opencode' AND SpanName='LLM.stream') GROUP BY time,agent ORDER BY time"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Span latency by agent (ms)",
+      "type": "timeseries",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 9,
+        "x": 12,
+        "y": 0
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "queryType": "timeseries",
+          "rawSql": "SELECT $__timeInterval(Timestamp) AS time, ServiceName AS agent, quantile(0.95)(Duration)/1000000 AS p95 FROM otel.otel_traces WHERE $__timeFilter(Timestamp) GROUP BY time,agent ORDER BY time"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Latest signal by device",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 9,
+        "x": 0,
+        "y": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT ServiceName AS agent, ResourceAttributes['host.name'] AS device, max(Timestamp) AS last_seen, count() AS spans, countIf(StatusCode='Error') AS errors FROM otel.otel_traces WHERE $__timeFilter(Timestamp) GROUP BY agent,device ORDER BY last_seen DESC"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Direct storage deliveries",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 9,
+        "x": 12,
+        "y": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT agent,signal,sum(records) AS records,max(toDateTime(received)) AS last_seen FROM agents.gateway_batches FINAL WHERE $__timeFilter(toDateTime(received)) GROUP BY agent,signal ORDER BY agent,signal"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Claude usage by model",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 9,
+        "x": 0,
+        "y": 18
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT SpanAttributes['model'] AS model, sum(toUInt64OrZero(SpanAttributes['input_tokens'])) AS input_tokens,sum(toUInt64OrZero(SpanAttributes['output_tokens'])) AS output_tokens,round(sum(toFloat64OrZero(SpanAttributes['cost_usd'])),4) AS usd FROM otel.otel_traces WHERE $__timeFilter(Timestamp) AND SpanName='claude_code.llm_request' GROUP BY model ORDER BY usd DESC"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Events by agent",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "w": 12,
+        "h": 9,
+        "x": 12,
+        "y": 18
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT ServiceName AS agent,LogAttributes['event.name'] AS event,count() AS records FROM otel.otel_logs WHERE $__timeFilter(Timestamp) GROUP BY agent,event ORDER BY records DESC LIMIT 50"
+        }
+      ]
+    }
+  ]
+}

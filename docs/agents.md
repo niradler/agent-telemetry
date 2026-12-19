@@ -1,5 +1,18 @@
 # Agents
 
+## Go gateway
+
+| Agent | Windows version tested | Live observations |
+|---|---|---|
+| Claude Code | 2.1.152 | Logs, metrics, traces |
+| Codex CLI | 0.174.0 | Logs, metrics, traces |
+| OpenCode | 2.3.0 | Logs and traces, model duration derived from LLM.stream |
+
+See [gateway setup](gateway.md) for agent configuration and privacy defaults. OpenCode uses a standalone launcher to avoid changing the shared service. [Upstream export documentation](https://opencode.ai/docs/troubleshooting/#export-telemetry).
+
+## Python client
+
+
 | Agent | Live OTel | Transcripts | What setup changes | Tested |
 |---|---|---|---|---|
 | Claude Code | metrics, events, traces (beta) | `~/.claude/projects/**/*.jsonl` | `env` block in `~/.claude/settings.json` | yes |

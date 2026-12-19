@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 set -a; . ./.env; set +a
-ch() { docker compose exec -T clickhouse clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --multiquery "$@"; }
+ch() { docker compose exec -T clickhouse clickhouse-client --user "$CLICKHOUSE_USER" --multiquery "$@"; }
 for i in $(seq 1 60); do ch -q "SELECT 1" >/dev/null 2>&1 && break; sleep 2; done
 ch < clickhouse/schema.sql
 if [ "$(ch -q "EXISTS TABLE otel.otel_traces")" = "1" ]; then
