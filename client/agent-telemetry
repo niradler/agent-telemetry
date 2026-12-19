@@ -107,7 +107,7 @@ def run(cmd, check=True, **kw):
 
 # ---------------------------------------------------------------- Claude Code
 def claude_env(cfg):
-    env = {
+    env = {} if cfg.get("gateway") else {
         "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
         "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
         "OTEL_METRICS_EXPORTER": "otlp",
@@ -117,7 +117,7 @@ def claude_env(cfg):
         "OTEL_EXPORTER_OTLP_ENDPOINT": RELAY_URL,
         "OTEL_RESOURCE_ATTRIBUTES": f"host.name={cfg['device']}",
     }
-    if cfg["log_content"]:
+    if cfg["log_content"] and not cfg.get("gateway"):
         env.update({"OTEL_LOG_USER_PROMPTS": "1", "OTEL_LOG_TOOL_DETAILS": "1"})
     if cfg.get("tee_hosts"):
         no_proxy = ["localhost", "127.0.0.1", "::1", "anthropic.com", ".anthropic.com", "claude.ai", ".claude.ai",
@@ -742,6 +742,7 @@ def cmd_setup(a):
         "log_content": a.log_content if a.log_content is not None else cfg.get("log_content", False),
         "tee_hosts": [h.strip() for h in a.tee_hosts.split(",") if h.strip()] if a.tee_hosts is not None else cfg.get("tee_hosts", []),
         "tee_port": a.tee_port or cfg.get("tee_port", 3128),
+        "gateway": a.gateway if a.gateway is not None else cfg.get("gateway", False),
     })
     roots = [{"agent": "claude", "path": "~/.claude/projects"}, {"agent": "codex", "path": "~/.codex/sessions"}]
     for spec in a.extra_root or [r for r in cfg.get("extra_roots", [])]:
@@ -770,7 +771,12 @@ def cmd_setup(a):
         cfg.pop("tee_runner", None)
     if "claude" in agents:
         setup_claude(cfg, a.dry_run)
-    if "codex" in agents:
+    if "codex" in agents and cfg["gateway"]:
+        if a.dry_run:
+            say(f"  would remove the managed [otel] block from {CODEX_CONFIG}")
+        else:
+            remove_codex()
+    elif "codex" in agents:
         setup_codex(cfg, a.dry_run, a.force)
     for name in GEMINI_LIKE:
         if name in agents:
@@ -789,6 +795,8 @@ def cmd_status(_a):
     say(f"device:   {cfg['device']}")
     say(f"agents:   {', '.join(cfg.get('agents', []))}")
     say(f"relay:    {RELAY_URL} {relay_status()}")
+    if cfg.get("gateway"):
+        say("live:     Go gateway owns Claude Code and Codex OTLP settings, see docs/gateway.md")
     say(f"OTLP:     {cfg['otlp_endpoint']} -> {check_otlp(cfg)}")
     say(f"ingest:   {cfg['ingest_url']} -> {check_ingest(cfg)}")
     if cfg.get("tunnel"):
@@ -834,6 +842,9 @@ def main():
     s.add_argument("--log-content", dest="log_content", action="store_true", default=None,
                    help="include prompt text and tool details in OTel data")
     s.add_argument("--no-log-content", dest="log_content", action="store_false")
+    s.add_argument("--gateway", dest="gateway", action="store_true", default=None,
+                   help="leave Claude Code and Codex OTLP settings to the Go gateway (keeps relay, tunnel, importer, tee)")
+    s.add_argument("--no-gateway", dest="gateway", action="store_false")
     s.add_argument("--tee-hosts", help="comma list of telemetry hosts to copy via the local tee proxy ('' to disable)")
     s.add_argument("--tee-port", type=int)
     s.add_argument("--extra-root", action="append", metavar="AGENT:PATH[:DEVICE]",
