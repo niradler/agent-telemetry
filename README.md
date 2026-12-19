@@ -5,15 +5,15 @@ on every device into one self-hosted stack: ClickHouse for storage, an OpenTelem
 dashboards, and read-only MCP access so agents can query their own history.
 
 ```
-device A ─┐  OTLP (metrics, logs, traces, bearer token)
-device B ─┼──────────────────────────────► OTel Collector ─┐
-device C ─┘  transcripts (insert-only user)                ├─► ClickHouse ─► Grafana, MCP
-           ──────────────────────────────► ClickHouse HTTP ┘
+agents ─► local relay (disk queue) ─┐  OTLP (metrics, logs, traces, bearer token)
+                                    ├──────────────────────────► OTel Collector ─┐
+transcripts on disk ─► importer ────┘  insert-only user                          ├─► ClickHouse ─► Grafana, MCP
+                                       ────────────────────────► ClickHouse HTTP ┘
 ```
 
 - **server/**: run once on an always-on machine. `./setup.sh` generates secrets, starts the stack, applies the schema.
 - **client/**: run on every device. `agent-telemetry setup` takes the server address and token, configures each agent,
-  ships transcripts every 5 minutes, and can run a local tee proxy for agents whose telemetry is pinned elsewhere.
+  runs a local relay that queues live telemetry on disk while the server is unreachable, ships transcripts every 5 minutes, and can run a local tee proxy for agents whose telemetry is pinned elsewhere.
 
 No secrets live in this repo. Server secrets are generated into `server/.env`; device settings go to
 `~/.config/agent-telemetry/config.json` (mode 600).

@@ -4,9 +4,9 @@
 |---|---|---|---|---|
 | Claude Code | metrics, events, traces (beta) | `~/.claude/projects/**/*.jsonl` | `env` block in `~/.claude/settings.json` | yes |
 | Codex CLI | metrics, events, traces | `~/.codex/sessions/**/*.jsonl` | managed `[otel]` block in `~/.codex/config.toml` | yes |
-| Gemini CLI | metrics, events, traces | not yet | `telemetry` in `~/.gemini/settings.json`; auth header from `~/.config/agent-telemetry/env.sh` | no |
+| Gemini CLI | metrics, events, traces | not yet | `telemetry` in `~/.gemini/settings.json`, pointed at the local relay | no |
 | Qwen Code | same as Gemini CLI | not yet | `telemetry` in `~/.qwen/settings.json` | no |
-| Others with standard OTel env (e.g. GitHub Copilot CLI) | varies | no | none; `source ~/.config/agent-telemetry/env.sh` and set the agent's own OTLP endpoint option | no |
+| Others with standard OTel env (e.g. GitHub Copilot CLI) | varies | no | none; `source ~/.config/agent-telemetry/env.sh` (relay endpoint and device name) | no |
 
 ## Claude Code
 
@@ -25,6 +25,5 @@ with `--force`. If `codex exec` hangs when run from a script, close stdin (`< /d
 
 ## Gemini CLI and Qwen Code
 
-Their settings file has no auth header field, so setup writes `~/.config/agent-telemetry/env.sh` with
-`OTEL_EXPORTER_OTLP_HEADERS`. Add `source ~/.config/agent-telemetry/env.sh` to your shell profile. Not tested yet:
+They send to the local relay, which adds the auth header, so their settings need no token. Not tested yet:
 check `agent-telemetry status` and the dashboard after first use.

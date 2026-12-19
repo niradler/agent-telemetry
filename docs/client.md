@@ -36,6 +36,17 @@ Or with explicit values:
 Setup re-runs safely: it keeps earlier answers in `~/.config/agent-telemetry/config.json` and only changes what you pass.
 Every edited file is backed up once as `<file>.bak-agent-telemetry`.
 
+## Local relay
+
+Setup runs an OpenTelemetry Collector (`otelcol-contrib`, the server's version) on `127.0.0.1:14319` and points every
+agent and the tee proxy at it. It forwards to `--otlp-endpoint` with the token, retries forever, and keeps unsent data
+in a disk queue (`~/.config/agent-telemetry/relay/queue`), so a server outage, a dropped tunnel or a reboot of either
+side only delays live telemetry. Agent config files no longer hold the token.
+
+Setup uses `otelcol-contrib` from `PATH` if there is one; otherwise it downloads the official release for the OS and
+CPU from GitHub, checks it against the release checksums, and installs it to `~/.config/agent-telemetry/bin`.
+`status` shows whether the relay is up and the queue's size on disk.
+
 ## macOS
 
 launchd jobs cannot read files under `~/Documents`, `~/Desktop` or `~/Downloads` (macOS privacy protection), so a job
@@ -57,6 +68,6 @@ Missing folders are skipped, so you can register a sync target before it exists.
 ## Status and uninstall
 
 ```bash
-./agent-telemetry status      # config, OTLP and ingest checks, tee proxy state
+./agent-telemetry status      # config, relay, OTLP and ingest checks, tee proxy state
 ./agent-telemetry uninstall   # removes agent config it added, timers, proxy; keeps ~/.config/agent-telemetry
 ```

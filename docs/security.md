@@ -13,6 +13,7 @@
 |---|---|
 | Server passwords and OTLP token | `server/.env` (generated, mode 600, gitignored) |
 | Device config (endpoint, token, ingest password) | `~/.config/agent-telemetry/config.json` (mode 600) |
+| Token for live telemetry | also `~/.config/agent-telemetry/relay/config.yaml` (mode 600); agent config files hold none |
 | Agent auth header | the agent's own config (`~/.claude/settings.json`, `~/.codex/config.toml`) |
 | Tee proxy CA | `~/.config/agent-telemetry/certs` (mode 700) |
 

@@ -12,6 +12,7 @@
 | systemd user unit | Runs |
 |---|---|
 | `agent-telemetry-import.timer` | transcript shipper every 5 minutes (`journalctl --user -u agent-telemetry-import`) |
+| `agent-telemetry-relay.service` | local relay on 127.0.0.1:14319, disk queue in `~/.config/agent-telemetry/relay/queue` |
 | `agent-telemetry-tunnel.service` | ssh tunnel (with `--tunnel`) |
 | `agent-telemetry-proxy.service` | tee proxy when run natively; with Docker it is the `agent-telemetry-proxy` compose project |
 
