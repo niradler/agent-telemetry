@@ -28,6 +28,7 @@ Or with explicit values:
 | `--tee-hosts` | telemetry hosts to copy through the local tee proxy, see [tee-proxy.md](tee-proxy.md) |
 | `--extra-root AGENT:PATH[:DEVICE]` | another transcript folder to ship, repeatable |
 | `--force` | replace an existing Codex `[otel]` table that this tool did not write |
+| `--gateway` | leave Claude Code and Codex OTLP settings to the [Go gateway](gateway.md); keeps the relay, tunnel, importer and tee proxy (`--no-gateway` reverts) |
 | `--server-ssh HOST` | ssh alias of the server |
 | `--server-dir DIR` | the server's `server/` folder; token and ingest password are read from its `.env` over ssh |
 | `--tunnel` | keep a persistent ssh tunnel (launchd or systemd) to `--server-ssh` and send through it (local ports 14318, 18123, 13001) |
@@ -54,6 +55,21 @@ launchd jobs cannot read files under `~/Documents`, `~/Desktop` or `~/Downloads`
 started from a repo clone there hangs silently. On macOS, setup copies `import_transcripts.py` and `proxy/tee_otlp.py`
 to `~/.config/agent-telemetry/bin` and the launchd jobs run those copies. Re-run `agent-telemetry setup` after
 `git pull` to refresh them. For the same reason, keep `--extra-root` folders outside those three locations.
+
+## With the Go gateway
+
+Run the Python client in gateway mode first, then let the gateway configure the agents and forward to the relay:
+
+```bash
+./agent-telemetry setup --gateway          # removes its own Claude OTLP keys and Codex [otel] block, keeps tee env
+agent-telemetry-gateway apply --config ~/.config/agent-telemetry/gateway/agent-telemetry.json
+```
+
+Gateway route `{"name": "box", "type": "otlp", "endpoint": "http://127.0.0.1:14319"}` sends to the relay, which adds
+the token, queues on disk and forwards through the tunnel, so the gateway needs no credential in its environment.
+Live prompt text and tool details stop (the gateway strips them); the transcript importer still ships full sessions.
+Re-running Python setup keeps the gateway's keys, but it rewrites `settings.json`, so `agent-telemetry-gateway restore`
+then refuses until you review the file.
 
 ## Extra transcript folders
 

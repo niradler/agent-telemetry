@@ -2,11 +2,14 @@
 
 ## Go gateway
 
-| Agent | Windows version tested | Live observations |
-|---|---|---|
-| Claude Code | 2.1.152 | Logs, metrics, traces |
-| Codex CLI | 0.174.0 | Logs, metrics, traces |
-| OpenCode | 2.3.0 | Logs and traces, model duration derived from LLM.stream |
+| Agent | Windows version tested | macOS version tested | Live observations |
+|---|---|---|---|
+| Claude Code | 2.1.152 | 2.1.353 (traces only, see below) | Logs, metrics, traces |
+| Codex CLI | 0.174.0 | 0.179 | Logs, metrics, traces |
+| OpenCode | 2.3.0 | not tested | Logs and traces, model duration derived from LLM.stream |
+
+On macOS 15 (2026-12-20) Claude Code under organization-managed settings that pin the logs and metrics endpoints sent
+only traces to the gateway; logs and metrics went to the pinned endpoints and reached the server through the tee proxy.
 
 See [gateway setup](gateway.md) for agent configuration and privacy defaults. OpenCode uses a standalone launcher to avoid changing the shared service. [Upstream export documentation](https://opencode.ai/docs/troubleshooting/#export-telemetry).
 
