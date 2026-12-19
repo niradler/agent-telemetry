@@ -29,7 +29,8 @@ ClickHouse users:
 ## Two data paths
 
 1. **Live OTel** from each agent, through the local relay: metrics, events and traces. Good for live dashboards,
-   latency, cost per request. An outage delays it; nothing is lost while the relay's disk queue has room.
+   latency, cost per request. An outage of the server or tunnel delays it while the relay's disk queue has room.
+   Data the agents send while the relay itself is down, or the last few seconds before a hard kill, can be lost.
 2. **Transcripts** from disk: every message, tool call and result, plus Claude Code's own per-session cost.
    This is the complete record. It covers history from before setup and data that OTel redacts or never sends.
    The files are their own buffer: the importer saves a file's offset only after its rows are inserted.

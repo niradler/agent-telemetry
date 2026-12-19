@@ -41,9 +41,10 @@ Every edited file is backed up once as `<file>.bak-agent-telemetry`.
 Setup runs an OpenTelemetry Collector (`otelcol-contrib`, the server's version) on `127.0.0.1:14319` and points every
 agent and the tee proxy at it. It forwards to `--otlp-endpoint` with the token, retries forever, and keeps unsent data
 in a disk queue (`~/.config/agent-telemetry/relay/queue`), so a server outage, a dropped tunnel or a reboot of either
-side only delays live telemetry. Agent config files no longer hold the token.
+side only delays live telemetry. Agent config files no longer hold the token. The relay also sets `host.name` to the device name on any data that
+lacks it (Gemini CLI, Qwen Code, tee copies).
 
-Setup uses `otelcol-contrib` from `PATH` if there is one; otherwise it downloads the official release for the OS and
+Setup uses `otelcol-contrib` from `PATH` if it is the pinned version; otherwise it downloads the official release for the OS and
 CPU from GitHub, checks it against the release checksums, and installs it to `~/.config/agent-telemetry/bin`.
 `status` shows whether the relay is up and the queue's size on disk.
 

@@ -378,6 +378,7 @@ def install_native_proxy(cfg):
         env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
         run(["systemctl", "--user", "daemon-reload"], env=env)
         run(["systemctl", "--user", "enable", "--now", "agent-telemetry-proxy.service"], env=env)
+        run(["systemctl", "--user", "restart", "agent-telemetry-proxy.service"], env=env)
 
 
 def remove_proxy(cfg):
@@ -490,14 +491,17 @@ def remove_tunnel():
 
 
 # ---------------------------------------------------------------- local relay (buffering collector)
+def otelcol_version_ok(binary):
+    try:
+        return OTELCOL_VERSION in run([binary, "--version"], check=False).stdout
+    except OSError:
+        return False
+
+
 def otelcol_path():
-    found = shutil.which("otelcol-contrib")
-    if found:
-        return found
-    if OTELCOL_BIN.exists():
-        r = run([str(OTELCOL_BIN), "--version"], check=False)
-        if OTELCOL_VERSION in r.stdout:
-            return str(OTELCOL_BIN)
+    for binary in (shutil.which("otelcol-contrib"), str(OTELCOL_BIN)):
+        if binary and Path(binary).exists() and otelcol_version_ok(binary):
+            return binary
     system = platform.system().lower()
     arch = {"x86_64": "amd64", "amd64": "amd64", "arm64": "arm64", "aarch64": "arm64"}.get(platform.machine().lower())
     if system not in ("darwin", "linux") or not arch:
@@ -505,6 +509,14 @@ def otelcol_path():
     base = f"https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v{OTELCOL_VERSION}/"
     name = f"otelcol-contrib_{OTELCOL_VERSION}_{system}_{arch}.tar.gz"
     say(f"  downloading {name} from github.com/open-telemetry/opentelemetry-collector-releases")
+    try:
+        return download_otelcol(base, name)
+    except (urllib.error.URLError, OSError) as e:
+        raise SystemExit(f"Could not install otelcol-contrib from {base + name}: {e}. "
+                         f"Put otelcol-contrib {OTELCOL_VERSION} on PATH and re-run setup.")
+
+
+def download_otelcol(base, name):
     with urllib.request.urlopen(base + "opentelemetry-collector-releases_otelcol-contrib_checksums.txt", timeout=60) as r:
         sums = {n: h for h, n in (line.split() for line in r.read().decode().splitlines() if line.strip())}
     if name not in sums:
@@ -519,17 +531,18 @@ def otelcol_path():
                 f.write(chunk)
         if digest.hexdigest() != sums[name]:
             raise SystemExit(f"checksum mismatch for {name}")
-        with tarfile.open(tgz) as t:
-            member = t.getmember("otelcol-contrib")
-            src = t.extractfile(member)
-            OTELCOL_BIN.write_bytes(src.read())
-    os.chmod(OTELCOL_BIN, 0o755)
+        fd, tmpbin = tempfile.mkstemp(dir=OTELCOL_BIN.parent)
+        with tarfile.open(tgz) as t, os.fdopen(fd, "wb") as out:
+            shutil.copyfileobj(t.extractfile(t.getmember("otelcol-contrib")), out)
+        os.chmod(tmpbin, 0o755)
+        os.replace(tmpbin, OTELCOL_BIN)
     return str(OTELCOL_BIN)
 
 
 def relay_config(cfg):
     queue = RELAY_DIR / "queue"
-    pipeline = "{ receivers: [otlp], processors: [batch], exporters: [otlphttp] }"
+    pipeline = "{ receivers: [otlp], processors: [resource/device, batch], exporters: [otlphttp] }"
+    auth = json.dumps(f"Bearer {cfg['otlp_token']}").replace("$", "$$")
     return f"""extensions:
   file_storage:
     directory: {queue}
@@ -544,13 +557,18 @@ receivers:
       http:
         endpoint: 127.0.0.1:{RELAY_PORT}
 processors:
+  resource/device:
+    attributes:
+      - key: host.name
+        value: {json.dumps(cfg['device'])}
+        action: insert
   batch:
     timeout: 5s
 exporters:
   otlphttp:
     endpoint: {cfg['otlp_endpoint']}
     headers:
-      Authorization: "Bearer {cfg['otlp_token']}"
+      Authorization: {auth}
     compression: gzip
     retry_on_failure:
       enabled: true
@@ -615,9 +633,10 @@ def install_relay(cfg, dry):
                         "[Install]\nWantedBy=default.target\n")
         env = dict(os.environ)
         env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-        run(["systemctl", "--user", "daemon-reload"], env=env)
-        run(["systemctl", "--user", "enable", "--now", f"{RELAY_UNIT}.service"], env=env)
-        run(["systemctl", "--user", "restart", f"{RELAY_UNIT}.service"], env=env)
+        for cmd in (["daemon-reload"], ["enable", "--now", f"{RELAY_UNIT}.service"], ["restart", f"{RELAY_UNIT}.service"]):
+            r = run(["systemctl", "--user"] + cmd, check=False, env=env)
+            if r.returncode != 0:
+                raise SystemExit(f"systemctl --user {' '.join(cmd)} failed: {r.stderr.strip()[:300]}")
     for _ in range(30):
         if port_open(RELAY_PORT):
             break
