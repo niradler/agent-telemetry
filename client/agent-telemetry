@@ -14,6 +14,7 @@ Every file it edits is backed up next to the original as <file>.bak-agent-teleme
 import argparse
 import base64
 import getpass
+import hashlib
 import json
 import os
 import platform
@@ -23,6 +24,8 @@ import shutil
 import socket
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.parse
@@ -51,6 +54,13 @@ TUNNEL_UNIT = "agent-telemetry-tunnel"
 # local port -> server port; local ports are high to avoid clashing with services on the device
 TUNNEL_PORTS = {"otlp": (14318, 4318), "ingest": (18123, 8123), "grafana": (13001, 3001)}
 BAK = ".bak-agent-telemetry"
+RELAY_PORT = 14319
+RELAY_URL = f"http://127.0.0.1:{RELAY_PORT}"
+RELAY_DIR = CONF_DIR / "relay"
+RELAY_LABEL = "io.agent-telemetry.relay"
+RELAY_UNIT = "agent-telemetry-relay"
+OTELCOL_VERSION = "0.142.0"
+OTELCOL_BIN = CONF_DIR / "bin/otelcol-contrib"
 
 
 def say(msg):
@@ -104,8 +114,7 @@ def claude_env(cfg):
         "OTEL_LOGS_EXPORTER": "otlp",
         "OTEL_TRACES_EXPORTER": "otlp",
         "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
-        "OTEL_EXPORTER_OTLP_ENDPOINT": cfg["otlp_endpoint"],
-        "OTEL_EXPORTER_OTLP_HEADERS": f"Authorization=Bearer {cfg['otlp_token']}",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": RELAY_URL,
         "OTEL_RESOURCE_ATTRIBUTES": f"host.name={cfg['device']}",
     }
     if cfg["log_content"]:
@@ -170,10 +179,8 @@ def strip_codex(text, force):
 
 def setup_codex(cfg, dry, force):
     text = CODEX_CONFIG.read_text() if CODEX_CONFIG.exists() else ""
-    base = cfg["otlp_endpoint"].rstrip("/")
-    hdr = f'headers = {{ "authorization" = "Bearer {cfg["otlp_token"]}" }}'
     def exporter(signal):
-        return f'{{ otlp-http = {{ endpoint = "{base}/v1/{signal}", protocol = "binary", {hdr} }} }}'
+        return f'{{ otlp-http = {{ endpoint = "{RELAY_URL}/v1/{signal}", protocol = "binary" }} }}'
     block = "\n".join([
         MARK_BEGIN,
         "[otel]",
@@ -204,7 +211,7 @@ def remove_codex():
 def setup_gemini_like(name, cfg, dry):
     path = GEMINI_LIKE[name]
     data = read_json(path)
-    tel = {"enabled": True, "target": "local", "otlpEndpoint": cfg["otlp_endpoint"], "otlpProtocol": "http",
+    tel = {"enabled": True, "target": "local", "otlpEndpoint": RELAY_URL, "otlpProtocol": "http",
            "logPrompts": bool(cfg["log_content"])}
     if dry:
         say(f"  would set telemetry in {path}")
@@ -212,7 +219,7 @@ def setup_gemini_like(name, cfg, dry):
     backup(path)
     data["telemetry"] = tel
     write_json(path, data)
-    say(f"  {name}: telemetry in {path} (auth header comes from {ENV_SH}; source it in your shell profile)")
+    say(f"  {name}: telemetry in {path}")
 
 
 def remove_gemini_like(name):
@@ -226,8 +233,8 @@ def remove_gemini_like(name):
 
 def write_env_sh(cfg):
     ENV_SH.write_text(
-        "# agent-telemetry: OTLP auth for agents that read standard OTEL_* env (Gemini CLI, Qwen Code, others)\n"
-        f"export OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20{cfg['otlp_token']}'\n"
+        f"export OTEL_EXPORTER_OTLP_ENDPOINT='{RELAY_URL}'\n"
+        "export OTEL_EXPORTER_OTLP_PROTOCOL='http/protobuf'\n"
         f"export OTEL_RESOURCE_ATTRIBUTES='host.name={cfg['device']}'\n")
     os.chmod(ENV_SH, 0o600)
 
@@ -308,7 +315,7 @@ def setup_proxy(cfg, dry):
     CERT_DIR.mkdir(parents=True, exist_ok=True)
     os.chmod(CERT_DIR, 0o700)
     PROXY_ENV.write_text(
-        f"TEE_TARGET={cfg['otlp_endpoint']}\nTEE_TOKEN={cfg['otlp_token']}\n"
+        f"TEE_TARGET={RELAY_URL}\n"
         f"TEE_ALLOW_HOSTS={allow_hosts_regex(hosts)}\nTEE_PORT={cfg['tee_port']}\n")
     os.chmod(PROXY_ENV, 0o600)
     # macOS: Docker Desktop host networking is unreliable, so run mitmdump natively (brew install mitmproxy).
@@ -343,7 +350,7 @@ def install_native_proxy(cfg):
     mitm = shutil.which("mitmdump")
     args = [mitm, "--listen-host", "127.0.0.1", "--listen-port", str(cfg["tee_port"]), "--set", f"confdir={CERT_DIR}",
             "--set", "flow_detail=0", "--allow-hosts", allow_hosts_regex(cfg["tee_hosts"]), "-s", str(launchd_copy(REPO / "proxy/tee_otlp.py") if IS_MAC else REPO / "proxy/tee_otlp.py")]
-    envs = {"TEE_TARGET": cfg["otlp_endpoint"], "TEE_TOKEN": cfg["otlp_token"]}
+    envs = {"TEE_TARGET": RELAY_URL}
     if IS_MAC:
         plist = HOME / f"Library/LaunchAgents/{LAUNCHD_PROXY_LABEL}.plist"
         arr = "".join(f"<string>{a}</string>" for a in args)
@@ -371,6 +378,7 @@ def install_native_proxy(cfg):
         env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
         run(["systemctl", "--user", "daemon-reload"], env=env)
         run(["systemctl", "--user", "enable", "--now", "agent-telemetry-proxy.service"], env=env)
+        run(["systemctl", "--user", "restart", "agent-telemetry-proxy.service"], env=env)
 
 
 def remove_proxy(cfg):
@@ -482,6 +490,187 @@ def remove_tunnel():
             say("  tunnel removed")
 
 
+# ---------------------------------------------------------------- local relay (buffering collector)
+def otelcol_version_ok(binary):
+    try:
+        return OTELCOL_VERSION in run([binary, "--version"], check=False).stdout
+    except OSError:
+        return False
+
+
+def otelcol_path():
+    for binary in (shutil.which("otelcol-contrib"), str(OTELCOL_BIN)):
+        if binary and Path(binary).exists() and otelcol_version_ok(binary):
+            return binary
+    system = platform.system().lower()
+    arch = {"x86_64": "amd64", "amd64": "amd64", "arm64": "arm64", "aarch64": "arm64"}.get(platform.machine().lower())
+    if system not in ("darwin", "linux") or not arch:
+        raise SystemExit(f"No otelcol-contrib build for {platform.system()} {platform.machine()}; put otelcol-contrib on PATH.")
+    base = f"https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v{OTELCOL_VERSION}/"
+    name = f"otelcol-contrib_{OTELCOL_VERSION}_{system}_{arch}.tar.gz"
+    say(f"  downloading {name} from github.com/open-telemetry/opentelemetry-collector-releases")
+    try:
+        return download_otelcol(base, name)
+    except (urllib.error.URLError, OSError) as e:
+        raise SystemExit(f"Could not install otelcol-contrib from {base + name}: {e}. "
+                         f"Put otelcol-contrib {OTELCOL_VERSION} on PATH and re-run setup.")
+
+
+def download_otelcol(base, name):
+    with urllib.request.urlopen(base + "opentelemetry-collector-releases_otelcol-contrib_checksums.txt", timeout=60) as r:
+        sums = {n: h for h, n in (line.split() for line in r.read().decode().splitlines() if line.strip())}
+    if name not in sums:
+        raise SystemExit(f"{name} is not in the release checksums")
+    OTELCOL_BIN.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        tgz = Path(tmp) / name
+        digest = hashlib.sha256()
+        with urllib.request.urlopen(base + name, timeout=600) as r, open(tgz, "wb") as f:
+            while chunk := r.read(1 << 20):
+                digest.update(chunk)
+                f.write(chunk)
+        if digest.hexdigest() != sums[name]:
+            raise SystemExit(f"checksum mismatch for {name}")
+        fd, tmpbin = tempfile.mkstemp(dir=OTELCOL_BIN.parent)
+        with tarfile.open(tgz) as t, os.fdopen(fd, "wb") as out:
+            shutil.copyfileobj(t.extractfile(t.getmember("otelcol-contrib")), out)
+        os.chmod(tmpbin, 0o755)
+        os.replace(tmpbin, OTELCOL_BIN)
+    return str(OTELCOL_BIN)
+
+
+def relay_config(cfg):
+    queue = RELAY_DIR / "queue"
+    pipeline = "{ receivers: [otlp], processors: [resource/device, batch], exporters: [otlphttp] }"
+    auth = json.dumps(f"Bearer {cfg['otlp_token']}").replace("$", "$$")
+    return f"""extensions:
+  file_storage:
+    directory: {queue}
+    create_directory: true
+    compaction:
+      on_start: true
+      on_rebound: true
+      directory: {queue}
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: 127.0.0.1:{RELAY_PORT}
+processors:
+  resource/device:
+    attributes:
+      - key: host.name
+        value: {json.dumps(cfg['device'])}
+        action: insert
+  batch:
+    timeout: 5s
+exporters:
+  otlphttp:
+    endpoint: {cfg['otlp_endpoint']}
+    headers:
+      Authorization: {auth}
+    compression: gzip
+    retry_on_failure:
+      enabled: true
+      initial_interval: 5s
+      max_interval: 60s
+      max_elapsed_time: 0
+    sending_queue:
+      enabled: true
+      storage: file_storage
+      queue_size: 20000
+service:
+  telemetry:
+    logs:
+      level: warn
+    metrics:
+      level: none
+  extensions: [file_storage]
+  pipelines:
+    traces: {pipeline}
+    metrics: {pipeline}
+    logs: {pipeline}
+"""
+
+
+def install_relay(cfg, dry):
+    if dry:
+        say(f"  would run otelcol-contrib {OTELCOL_VERSION} on {RELAY_URL}, queueing on disk for {cfg['otlp_endpoint']}")
+        return
+    binary = otelcol_path()
+    RELAY_DIR.mkdir(parents=True, exist_ok=True)
+    os.chmod(RELAY_DIR, 0o700)
+    conf = RELAY_DIR / "config.yaml"
+    conf.write_text(relay_config(cfg))
+    os.chmod(conf, 0o600)
+    r = run([binary, "validate", f"--config={conf}"], check=False)
+    if r.returncode != 0:
+        raise SystemExit(f"relay config rejected: {(r.stderr or r.stdout).strip()[:400]}")
+    args = [binary, f"--config={conf}"]
+    if IS_MAC:
+        plist = HOME / f"Library/LaunchAgents/{RELAY_LABEL}.plist"
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        log = HOME / "Library/Logs/agent-telemetry-relay.log"
+        arr = "".join(f"<string>{x}</string>" for x in args)
+        plist.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>{RELAY_LABEL}</string>
+  <key>ProgramArguments</key><array>{arr}</array>
+  <key>KeepAlive</key><true/><key>RunAtLoad</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>{log}</string>
+  <key>StandardErrorPath</key><string>{log}</string>
+</dict></plist>
+""")
+        run(["launchctl", "unload", str(plist)], check=False)
+        run(["launchctl", "load", "-w", str(plist)])
+    else:
+        unit = HOME / f".config/systemd/user/{RELAY_UNIT}.service"
+        unit.parent.mkdir(parents=True, exist_ok=True)
+        unit.write_text("[Unit]\nDescription=agent-telemetry local relay (buffers OTLP on disk)\n\n"
+                        f"[Service]\nExecStart={' '.join(shlex.quote(x) for x in args)}\nRestart=always\nRestartSec=10\n\n"
+                        "[Install]\nWantedBy=default.target\n")
+        env = dict(os.environ)
+        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        for cmd in (["daemon-reload"], ["enable", "--now", f"{RELAY_UNIT}.service"], ["restart", f"{RELAY_UNIT}.service"]):
+            r = run(["systemctl", "--user"] + cmd, check=False, env=env)
+            if r.returncode != 0:
+                raise SystemExit(f"systemctl --user {' '.join(cmd)} failed: {r.stderr.strip()[:300]}")
+    for _ in range(30):
+        if port_open(RELAY_PORT):
+            break
+        time.sleep(1)
+    else:
+        raise SystemExit(f"relay is not listening on {RELAY_URL}; check its log.")
+    say(f"  relay: {RELAY_URL} -> {cfg['otlp_endpoint']} (otelcol-contrib, disk queue in {RELAY_DIR / 'queue'})")
+
+
+def remove_relay():
+    if IS_MAC:
+        plist = HOME / f"Library/LaunchAgents/{RELAY_LABEL}.plist"
+        if plist.exists():
+            run(["launchctl", "unload", str(plist)], check=False)
+            plist.unlink()
+            say("  relay removed")
+    else:
+        unit = HOME / f".config/systemd/user/{RELAY_UNIT}.service"
+        if unit.exists():
+            env = dict(os.environ)
+            env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+            run(["systemctl", "--user", "disable", "--now", f"{RELAY_UNIT}.service"], check=False, env=env)
+            unit.unlink()
+            say("  relay removed")
+
+
+def relay_status():
+    if not port_open(RELAY_PORT):
+        return "DOWN (agents' live telemetry is dropped)"
+    queue = RELAY_DIR / "queue"
+    size = sum(f.stat().st_size for f in queue.glob("*") if f.is_file()) if queue.is_dir() else 0
+    return f"up; disk queue {size // 1024} KiB"
+
+
 # ---------------------------------------------------------------- checks
 def check_otlp(cfg):
     req = urllib.request.Request(cfg["otlp_endpoint"].rstrip("/") + "/v1/traces", data=b"{}", method="POST",
@@ -573,6 +762,7 @@ def cmd_setup(a):
         CONF_DIR.mkdir(parents=True, exist_ok=True)
         os.chmod(CONF_DIR, 0o700)
         write_env_sh(cfg)
+    install_relay(cfg, a.dry_run)
     if cfg["tee_hosts"]:
         setup_proxy(cfg, a.dry_run)
     elif cfg.get("tee_runner"):
@@ -598,6 +788,7 @@ def cmd_status(_a):
         raise SystemExit("Not set up. Run: agent-telemetry setup")
     say(f"device:   {cfg['device']}")
     say(f"agents:   {', '.join(cfg.get('agents', []))}")
+    say(f"relay:    {RELAY_URL} {relay_status()}")
     say(f"OTLP:     {cfg['otlp_endpoint']} -> {check_otlp(cfg)}")
     say(f"ingest:   {cfg['ingest_url']} -> {check_ingest(cfg)}")
     if cfg.get("tunnel"):
@@ -624,6 +815,7 @@ def cmd_uninstall(_a):
         remove_gemini_like(name)
     remove_timer()
     remove_proxy(cfg)
+    remove_relay()
     remove_tunnel()
     say(f"Done. Config kept in {CONF_DIR} (delete it to forget the server and token).")
 

@@ -12,6 +12,7 @@
 | launchd agent | Runs |
 |---|---|
 | `io.agent-telemetry.import` | transcript shipper every 5 minutes (log `~/Library/Logs/agent-telemetry-import.log`) |
+| `io.agent-telemetry.relay` | local relay on 127.0.0.1:14319, disk queue in `~/.config/agent-telemetry/relay/queue` (log `...-relay.log`) |
 | `io.agent-telemetry.tunnel` | ssh tunnel, local 14318 / 18123 / 13001 to server 4318 / 8123 / 3001 (log `...-tunnel.log`) |
 | `io.agent-telemetry.proxy` | tee proxy on 127.0.0.1:3128 (log `...-proxy.log`) |
 
@@ -22,7 +23,7 @@ Check them with `launchctl list | grep agent-telemetry`.
 ```bash
 gh repo clone <owner>/agent-telemetry ~/Documents/projects/agent-telemetry   # or git pull
 cd ~/Documents/projects/agent-telemetry/client
-lsof -iTCP:14318 -iTCP:18123 -iTCP:13001 -iTCP:3128 -sTCP:LISTEN   # should print nothing
+lsof -iTCP:14318 -iTCP:14319 -iTCP:18123 -iTCP:13001 -iTCP:3128 -sTCP:LISTEN   # should print nothing
 ./agent-telemetry setup --server-ssh HOST --server-dir PATH/TO/server --tunnel \
   --device mac --agents claude,codex --log-content [--tee-hosts host1,host2] [--force]
 ./agent-telemetry status
@@ -30,18 +31,25 @@ lsof -iTCP:14318 -iTCP:18123 -iTCP:13001 -iTCP:3128 -sTCP:LISTEN   # should prin
 
 ## Checks
 
-1. `status` shows tunnel up, OTLP ok, ingest ok, and tee up if configured.
-2. Start a new Claude Code session and send one prompt. On the server:
+1. `status` shows relay up, tunnel up, OTLP ok, ingest ok, and tee up if configured.
+2. Outage test: `launchctl bootout gui/$(id -u)/io.agent-telemetry.tunnel`, run one agent prompt, wait a few minutes,
+   `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.agent-telemetry.tunnel.plist`. The prompt's events
+   reach the server with their original timestamps.
+3. Start a new Claude Code session and send one prompt. On the server:
    `SELECT SpanName, count() FROM otel.otel_traces WHERE ResourceAttributes['host.name'] = 'mac' AND Timestamp > now() - INTERVAL 15 MINUTE GROUP BY 1`
    and the same on `otel.otel_metrics_sum` (`TimeUnix`).
-3. With the tee proxy: `grep upstream ~/Library/Logs/agent-telemetry-proxy.log | tail` shows `-> 200`.
-4. `./agent-telemetry import`, then on the server `SELECT max(ts) FROM agents.transcript_events WHERE host = 'mac'`.
-5. Grafana at http://127.0.0.1:13001.
+4. With the tee proxy: `grep upstream ~/Library/Logs/agent-telemetry-proxy.log | tail` shows `-> 200`.
+5. `./agent-telemetry import`, then on the server `SELECT max(ts) FROM agents.transcript_events WHERE host = 'mac'`.
+6. Grafana at http://127.0.0.1:13001.
 
 If the tee proxy cannot start, run `./agent-telemetry setup --tee-hosts ''` right away: with `HTTPS_PROXY` set and no
 proxy listening, Claude Code's non-Anthropic traffic fails.
 
 ## Known issues
 
-- None recorded yet. The macOS path (launchd, native proxy, tunnel) has not been verified on a Mac; the first device to
-  do so should record results here.
+- 2026-12-19, macOS 15: launchd jobs cannot read files under `~/Documents`; a tee proxy whose addon lived in a repo
+  clone there hung every proxied connection, and the importer never exited. Setup now runs copies from
+  `~/.config/agent-telemetry/bin`.
+- 2026-12-19, macOS 15, Claude Code 2.1.353, Codex 0.179, mitmproxy 12.3.1, otelcol-contrib 0.142.0: verified tunnel,
+  relay, tee proxy and importer. Events produced while the tunnel was down for 3 minutes, and across a relay restart,
+  arrived with `host.name = mac` once it came back.
