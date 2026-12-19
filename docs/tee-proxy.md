@@ -7,7 +7,7 @@ vendor). Managed settings override yours, so the agent reports a successful expo
 
 ## What it does
 
-`agent-telemetry setup --tee-hosts host1,host2` starts mitmproxy on 127.0.0.1 (Docker, or native `mitmdump`):
+`agent-telemetry setup --tee-hosts host1,host2` starts mitmproxy on 127.0.0.1 (native `mitmdump` on macOS, via `brew install mitmproxy`; Docker or native on Linux):
 
 - Only the listed hosts are decrypted (`--allow-hosts`). Every other connection is a raw tunnel the proxy cannot read.
 - Each OTLP request is forwarded unchanged to its original destination; the upstream status is logged.

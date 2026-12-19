@@ -298,16 +298,17 @@ def setup_proxy(cfg, dry):
         f"TEE_TARGET={cfg['otlp_endpoint']}\nTEE_TOKEN={cfg['otlp_token']}\n"
         f"TEE_ALLOW_HOSTS={allow_hosts_regex(hosts)}\nTEE_PORT={cfg['tee_port']}\n")
     os.chmod(PROXY_ENV, 0o600)
-    if shutil.which("docker"):
+    # macOS: Docker Desktop host networking is unreliable, so run mitmdump natively (brew install mitmproxy).
+    if shutil.which("mitmdump") and (IS_MAC or not shutil.which("docker")):
+        install_native_proxy(cfg)
+        cfg["tee_runner"] = "native"
+    elif shutil.which("docker") and not IS_MAC:
         env = dict(os.environ, PROXY_ENV=str(PROXY_ENV), CERT_DIR=str(CERT_DIR),
                    UID_GID=f"{os.getuid()}:{os.getgid()}", TEE_PORT=str(cfg["tee_port"]))
         run(["docker", "compose", "-f", str(REPO / "proxy/docker-compose.yml"), "up", "-d"], env=env)
         cfg["tee_runner"] = "docker"
-    elif shutil.which("mitmdump"):
-        install_native_proxy(cfg)
-        cfg["tee_runner"] = "native"
     else:
-        raise SystemExit("Tee proxy needs docker or mitmproxy (mitmdump) installed.")
+        raise SystemExit("Tee proxy needs mitmproxy (macOS: brew install mitmproxy) or, on Linux, docker.")
     for _ in range(60):
         if (CERT_DIR / "mitmproxy-ca-cert.pem").exists() and port_open(cfg["tee_port"]):
             break
@@ -341,6 +342,8 @@ def install_native_proxy(cfg):
   <key>ProgramArguments</key><array>{arr}</array>
   <key>EnvironmentVariables</key><dict>{envd}</dict>
   <key>KeepAlive</key><true/><key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>{HOME}/Library/Logs/agent-telemetry-proxy.log</string>
+  <key>StandardErrorPath</key><string>{HOME}/Library/Logs/agent-telemetry-proxy.log</string>
 </dict></plist>
 """)
         os.chmod(plist, 0o600)
