@@ -33,6 +33,9 @@ prompt or a local script.
 
 | Path | What |
 |---|---|
+| `cmd/agent-telemetry/` | Go gateway CLI entry point |
+| `internal/` | Go gateway packages: config, pipeline (privacy filter), gateway (receiver, queue), sink, history, agentconfig, service |
+| `e2e/` | live end-to-end test against a running server (`make e2e`) |
 | `server/` | Docker stack, schema, migrations, Grafana provisioning |
 | `client/agent-telemetry` | device CLI: setup, status, import, uninstall |
 | `client/import_transcripts.py` | transcript shipper |
