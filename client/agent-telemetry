@@ -228,12 +228,20 @@ def write_env_sh(cfg):
 
 
 # ---------------------------------------------------------------- importer timer
+def launchd_copy(src: Path) -> Path:
+    dst = CONF_DIR / "bin" / src.name
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src, dst)
+    return dst
+
+
 def install_timer(cfg, dry):
     py = sys.executable or "/usr/bin/python3"
     if dry:
         say("  would install importer timer (every 5 min)")
         return
     if IS_MAC:
+        importer = launchd_copy(IMPORTER)
         plist = HOME / f"Library/LaunchAgents/{LAUNCHD_LABEL}.plist"
         plist.parent.mkdir(parents=True, exist_ok=True)
         log = HOME / "Library/Logs/agent-telemetry-import.log"
@@ -241,7 +249,7 @@ def install_timer(cfg, dry):
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
   <key>Label</key><string>{LAUNCHD_LABEL}</string>
-  <key>ProgramArguments</key><array><string>{py}</string><string>-I</string><string>{IMPORTER}</string></array>
+  <key>ProgramArguments</key><array><string>{py}</string><string>-I</string><string>{importer}</string></array>
   <key>StartInterval</key><integer>300</integer>
   <key>RunAtLoad</key><true/>
   <key>StandardOutPath</key><string>{log}</string>
@@ -329,7 +337,7 @@ def port_open(port):
 def install_native_proxy(cfg):
     mitm = shutil.which("mitmdump")
     args = [mitm, "--listen-host", "127.0.0.1", "--listen-port", str(cfg["tee_port"]), "--set", f"confdir={CERT_DIR}",
-            "--set", "flow_detail=0", "--allow-hosts", allow_hosts_regex(cfg["tee_hosts"]), "-s", str(REPO / "proxy/tee_otlp.py")]
+            "--set", "flow_detail=0", "--allow-hosts", allow_hosts_regex(cfg["tee_hosts"]), "-s", str(launchd_copy(REPO / "proxy/tee_otlp.py") if IS_MAC else REPO / "proxy/tee_otlp.py")]
     envs = {"TEE_TARGET": cfg["otlp_endpoint"], "TEE_TOKEN": cfg["otlp_token"]}
     if IS_MAC:
         plist = HOME / f"Library/LaunchAgents/{LAUNCHD_PROXY_LABEL}.plist"

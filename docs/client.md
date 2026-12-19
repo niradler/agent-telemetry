@@ -25,6 +25,13 @@
 Setup re-runs safely: it keeps earlier answers in `~/.config/agent-telemetry/config.json` and only changes what you pass.
 Every edited file is backed up once as `<file>.bak-agent-telemetry`.
 
+## macOS
+
+launchd jobs cannot read files under `~/Documents`, `~/Desktop` or `~/Downloads` (macOS privacy protection), so a job
+started from a repo clone there hangs silently. On macOS, setup copies `import_transcripts.py` and `proxy/tee_otlp.py`
+to `~/.config/agent-telemetry/bin` and the launchd jobs run those copies. Re-run `agent-telemetry setup` after
+`git pull` to refresh them. For the same reason, keep `--extra-root` folders outside those three locations.
+
 ## Extra transcript folders
 
 Ship transcripts copied from another machine (a backup, an rsync target) under that machine's name:
