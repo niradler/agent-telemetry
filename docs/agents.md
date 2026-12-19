@@ -1,0 +1,30 @@
+# Agents
+
+| Agent | Live OTel | Transcripts | What setup changes | Tested |
+|---|---|---|---|---|
+| Claude Code | metrics, events, traces (beta) | `~/.claude/projects/**/*.jsonl` | `env` block in `~/.claude/settings.json` | yes |
+| Codex CLI | metrics, events, traces | `~/.codex/sessions/**/*.jsonl` | managed `[otel]` block in `~/.codex/config.toml` | yes |
+| Gemini CLI | metrics, events, traces | not yet | `telemetry` in `~/.gemini/settings.json`; auth header from `~/.config/agent-telemetry/env.sh` | no |
+| Qwen Code | same as Gemini CLI | not yet | `telemetry` in `~/.qwen/settings.json` | no |
+| Others with standard OTel env (e.g. GitHub Copilot CLI) | varies | no | none; `source ~/.config/agent-telemetry/env.sh` and set the agent's own OTLP endpoint option | no |
+
+## Claude Code
+
+Setup sets `CLAUDE_CODE_ENABLE_TELEMETRY`, `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA` (traces), the three OTLP exporters,
+endpoint, auth header and `host.name`. With `--log-content` it adds `OTEL_LOG_USER_PROMPTS` and `OTEL_LOG_TOOL_DETAILS`.
+
+Organization-managed settings override user settings. If your organization pins the metrics or logs endpoint, Claude
+Code sends those signals there and only traces reach you; use the [tee proxy](tee-proxy.md) to keep a copy. To check,
+look for `OTEL_EXPORTER_OTLP_*` keys in `~/.claude/remote-settings.json` or the managed settings file.
+
+## Codex
+
+Setup writes `exporter`, `trace_exporter` and `metrics_exporter` (OTLP/HTTP with the auth header), `environment`
+(the device name) and `log_user_prompt` between marker comments. An `[otel]` table you wrote yourself is replaced only
+with `--force`. If `codex exec` hangs when run from a script, close stdin (`< /dev/null`).
+
+## Gemini CLI and Qwen Code
+
+Their settings file has no auth header field, so setup writes `~/.config/agent-telemetry/env.sh` with
+`OTEL_EXPORTER_OTLP_HEADERS`. Add `source ~/.config/agent-telemetry/env.sh` to your shell profile. Not tested yet:
+check `agent-telemetry status` and the dashboard after first use.

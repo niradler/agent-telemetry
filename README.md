@@ -1,0 +1,56 @@
+# agent-telemetry
+
+Collect metrics, traces and full session transcripts from your coding agents (Claude Code, Codex, Gemini CLI, Qwen Code)
+on every device into one self-hosted stack: ClickHouse for storage, an OpenTelemetry Collector for ingest, Grafana for
+dashboards, and read-only MCP access so agents can query their own history.
+
+```
+device A ─┐  OTLP (metrics, logs, traces, bearer token)
+device B ─┼──────────────────────────────► OTel Collector ─┐
+device C ─┘  transcripts (insert-only user)                ├─► ClickHouse ─► Grafana, MCP
+           ──────────────────────────────► ClickHouse HTTP ┘
+```
+
+- **server/**: run once on an always-on machine. `./setup.sh` generates secrets, starts the stack, applies the schema.
+- **client/**: run on every device. `agent-telemetry setup` takes the server address and token, configures each agent,
+  ships transcripts every 5 minutes, and can run a local tee proxy for agents whose telemetry is pinned elsewhere.
+
+No secrets live in this repo. Server secrets are generated into `server/.env`; device settings go to
+`~/.config/agent-telemetry/config.json` (mode 600).
+
+## Quick start
+
+On the server:
+
+```bash
+git clone <this repo> && cd agent-telemetry/server
+./setup.sh                      # prints the values devices need
+```
+
+On each device:
+
+```bash
+cd agent-telemetry/client
+./agent-telemetry setup \
+  --otlp-endpoint http://SERVER:4318 \
+  --otlp-token <OTLP_TOKEN> \
+  --ingest-password <CLICKHOUSE_INGEST_PASSWORD> \
+  --device laptop
+./agent-telemetry status
+```
+
+Open Grafana at `http://SERVER:3001` (dashboard "Coding agents").
+
+## Docs
+
+| Doc | What |
+|---|---|
+| [docs/architecture.md](docs/architecture.md) | Components, data flow, what each agent sends |
+| [docs/server.md](docs/server.md) | Running the server, exposing it to devices safely, upgrades, retention |
+| [docs/client.md](docs/client.md) | Device setup options, extra transcript folders, uninstall |
+| [docs/agents.md](docs/agents.md) | Per-agent support and what gets configured |
+| [docs/tee-proxy.md](docs/tee-proxy.md) | Keep a copy of telemetry that an organization policy sends elsewhere |
+| [docs/data-model.md](docs/data-model.md) | Tables and views |
+| [docs/queries.md](docs/queries.md) | Example queries and insights |
+| [docs/mcp.md](docs/mcp.md) | ClickHouse and Grafana MCP servers for agents |
+| [docs/security.md](docs/security.md) | What is collected, where secrets live, network exposure |

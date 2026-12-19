@@ -1,0 +1,32 @@
+<!-- Service users. Passwords come from the environment (server/.env). -->
+<clickhouse>
+  <profiles>
+    <telemetry_readonly>
+      <readonly>1</readonly>
+      <max_execution_time>60</max_execution_time>
+      <max_result_rows>100000</max_result_rows>
+    </telemetry_readonly>
+  </profiles>
+  <users>
+    <!-- Grafana and MCP: read only. -->
+    <telemetry_ro>
+      <password from_env="CLICKHOUSE_RO_PASSWORD"/>
+      <profile>telemetry_readonly</profile>
+      <networks><ip>::/0</ip></networks>
+      <grants>
+        <query>GRANT SELECT ON agents.*</query>
+        <query>GRANT SELECT ON otel.*</query>
+        <query>GRANT SELECT ON system.parts</query>
+        <query>GRANT SELECT ON system.disks</query>
+      </grants>
+    </telemetry_ro>
+    <!-- Device importers: insert transcript rows only. -->
+    <telemetry_ingest>
+      <password from_env="CLICKHOUSE_INGEST_PASSWORD"/>
+      <networks><ip>::/0</ip></networks>
+      <grants>
+        <query>GRANT INSERT ON agents.transcript_events</query>
+      </grants>
+    </telemetry_ingest>
+  </users>
+</clickhouse>

@@ -1,0 +1,42 @@
+extensions:
+  bearertokenauth:
+    token: ${env:OTLP_TOKEN}
+  health_check:
+    endpoint: 0.0.0.0:13133
+
+receivers:
+  otlp:
+    protocols:
+      grpc:
+        endpoint: 0.0.0.0:4317
+        auth: { authenticator: bearertokenauth }
+      http:
+        endpoint: 0.0.0.0:4318
+        auth: { authenticator: bearertokenauth }
+
+processors:
+  memory_limiter:
+    check_interval: 5s
+    limit_percentage: 80
+    spike_limit_percentage: 20
+  batch:
+    timeout: 2s
+    send_batch_size: 5000
+
+exporters:
+  clickhouse:
+    endpoint: tcp://clickhouse:9000?dial_timeout=10s
+    database: otel
+    username: ${env:CLICKHOUSE_USER}
+    password: ${env:CLICKHOUSE_PASSWORD}
+    create_schema: true
+    ttl: ${env:RETENTION_HOURS}h
+    timeout: 10s
+    retry_on_failure: { enabled: true }
+
+service:
+  extensions: [bearertokenauth, health_check]
+  pipelines:
+    traces:  { receivers: [otlp], processors: [memory_limiter, batch], exporters: [clickhouse] }
+    logs:    { receivers: [otlp], processors: [memory_limiter, batch], exporters: [clickhouse] }
+    metrics: { receivers: [otlp], processors: [memory_limiter, batch], exporters: [clickhouse] }

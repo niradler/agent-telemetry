@@ -1,0 +1,529 @@
+#!/usr/bin/env python3
+"""agent-telemetry: point this device's coding agents at your agent-telemetry server.
+
+  agent-telemetry setup --otlp-endpoint http://HOST:4318 --otlp-token TOKEN --ingest-password PASS
+  agent-telemetry status
+  agent-telemetry import [--full] [--root claude:/path[:device]]
+  agent-telemetry uninstall
+
+Configures: Claude Code (~/.claude/settings.json env), Codex (~/.codex/config.toml [otel]),
+Gemini CLI and Qwen Code (settings.json telemetry), the transcript importer timer (systemd or launchd),
+and optionally a local tee proxy for agents whose telemetry is pinned elsewhere.
+Every file it edits is backed up next to the original as <file>.bak-agent-telemetry. Stdlib only.
+"""
+import argparse
+import base64
+import getpass
+import json
+import os
+import platform
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+HOME = Path.home()
+REPO = Path(__file__).resolve().parent
+CONF_DIR = HOME / ".config/agent-telemetry"
+CONFIG = CONF_DIR / "config.json"
+CERT_DIR = CONF_DIR / "certs"
+PROXY_ENV = CONF_DIR / "proxy.env"
+ENV_SH = CONF_DIR / "env.sh"
+IMPORTER = REPO / "import_transcripts.py"
+CLAUDE_SETTINGS = HOME / ".claude/settings.json"
+CODEX_CONFIG = HOME / ".codex/config.toml"
+GEMINI_LIKE = {"gemini": HOME / ".gemini/settings.json", "qwen": HOME / ".qwen/settings.json"}
+MARK_BEGIN = "# >>> agent-telemetry (managed, do not edit inside) >>>"
+MARK_END = "# <<< agent-telemetry <<<"
+UNIT = "agent-telemetry-import"
+LAUNCHD_LABEL = "io.agent-telemetry.import"
+LAUNCHD_PROXY_LABEL = "io.agent-telemetry.proxy"
+IS_MAC = platform.system() == "Darwin"
+BAK = ".bak-agent-telemetry"
+
+
+def say(msg):
+    print(msg, flush=True)
+
+
+def backup(path: Path):
+    if path.exists():
+        b = path.with_name(path.name + BAK)
+        if not b.exists():
+            shutil.copy2(path, b)
+
+
+def read_json(path: Path):
+    return json.loads(path.read_text()) if path.exists() and path.read_text().strip() else {}
+
+
+def write_json(path: Path, data, mode=None):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2) + "\n")
+    if mode:
+        os.chmod(path, mode)
+
+
+def host_of(url):
+    return urllib.parse.urlparse(url).hostname or ""
+
+
+def detect_agents():
+    found = []
+    if shutil.which("claude") or (HOME / ".claude").is_dir():
+        found.append("claude")
+    if shutil.which("codex") or (HOME / ".codex").is_dir():
+        found.append("codex")
+    for name in GEMINI_LIKE:
+        if shutil.which(name) or (HOME / f".{name}").is_dir():
+            found.append(name)
+    return found
+
+
+def run(cmd, check=True, **kw):
+    return subprocess.run(cmd, check=check, text=True, capture_output=True, **kw)
+
+
+# ---------------------------------------------------------------- Claude Code
+def claude_env(cfg):
+    env = {
+        "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+        "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA": "1",
+        "OTEL_METRICS_EXPORTER": "otlp",
+        "OTEL_LOGS_EXPORTER": "otlp",
+        "OTEL_TRACES_EXPORTER": "otlp",
+        "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": cfg["otlp_endpoint"],
+        "OTEL_EXPORTER_OTLP_HEADERS": f"Authorization=Bearer {cfg['otlp_token']}",
+        "OTEL_RESOURCE_ATTRIBUTES": f"host.name={cfg['device']}",
+    }
+    if cfg["log_content"]:
+        env.update({"OTEL_LOG_USER_PROMPTS": "1", "OTEL_LOG_TOOL_DETAILS": "1"})
+    if cfg.get("tee_hosts"):
+        no_proxy = ["localhost", "127.0.0.1", "::1", "anthropic.com", ".anthropic.com", "claude.ai", ".claude.ai",
+                    "claude.com", ".claude.com", host_of(cfg["otlp_endpoint"]), host_of(cfg["ingest_url"])]
+        env.update({
+            "HTTPS_PROXY": f"http://127.0.0.1:{cfg['tee_port']}",
+            "NO_PROXY": ",".join(dict.fromkeys(h for h in no_proxy if h)),
+            "NODE_EXTRA_CA_CERTS": str(CERT_DIR / "mitmproxy-ca-cert.pem"),
+        })
+    return env
+
+
+def setup_claude(cfg, dry):
+    data = read_json(CLAUDE_SETTINGS)
+    env = data.setdefault("env", {})
+    new = claude_env(cfg)
+    stale = [k for k in cfg.get("claude_keys", []) if k not in new]
+    if dry:
+        say(f"  would set {len(new)} env keys in {CLAUDE_SETTINGS}, remove {stale or 'none'}")
+        return
+    backup(CLAUDE_SETTINGS)
+    for k in stale:
+        env.pop(k, None)
+    env.update(new)
+    write_json(CLAUDE_SETTINGS, data)
+    cfg["claude_keys"] = sorted(new)
+    say(f"  Claude Code: {len(new)} env keys in {CLAUDE_SETTINGS}")
+
+
+def remove_claude(cfg):
+    if not CLAUDE_SETTINGS.exists():
+        return
+    data = read_json(CLAUDE_SETTINGS)
+    env = data.get("env", {})
+    for k in cfg.get("claude_keys", []):
+        env.pop(k, None)
+    write_json(CLAUDE_SETTINGS, data)
+    say("  Claude Code: env keys removed")
+
+
+# ---------------------------------------------------------------- Codex
+def strip_codex(text, force):
+    text = re.sub(re.escape(MARK_BEGIN) + r".*?" + re.escape(MARK_END) + r"\n?", "", text, flags=re.S)
+    has_otel = re.search(r"^\[otel(\.[^\]]+)?\]\s*$", text, flags=re.M)
+    if has_otel and not force:
+        raise SystemExit(f"{CODEX_CONFIG} already has an [otel] table not managed by agent-telemetry. "
+                         "Re-run with --force to replace it (a backup is kept).")
+    if has_otel:
+        out, skip = [], False
+        for line in text.splitlines(keepends=True):
+            m = re.match(r"^\[([^\]]+)\]\s*$", line)
+            if m:
+                skip = m.group(1) == "otel" or m.group(1).startswith("otel.")
+            if not skip:
+                out.append(line)
+        text = "".join(out)
+    return text
+
+
+def setup_codex(cfg, dry, force):
+    text = CODEX_CONFIG.read_text() if CODEX_CONFIG.exists() else ""
+    base = cfg["otlp_endpoint"].rstrip("/")
+    hdr = f'headers = {{ "authorization" = "Bearer {cfg["otlp_token"]}" }}'
+    def exporter(signal):
+        return f'{{ otlp-http = {{ endpoint = "{base}/v1/{signal}", protocol = "binary", {hdr} }} }}'
+    block = "\n".join([
+        MARK_BEGIN,
+        "[otel]",
+        f'environment = "{cfg["device"]}"',
+        f"log_user_prompt = {'true' if cfg['log_content'] else 'false'}",
+        f"exporter = {exporter('logs')}",
+        f"trace_exporter = {exporter('traces')}",
+        f"metrics_exporter = {exporter('metrics')}",
+        MARK_END, ""])
+    stripped = strip_codex(text, force)
+    if dry:
+        say(f"  would write [otel] block to {CODEX_CONFIG}")
+        return
+    backup(CODEX_CONFIG)
+    CODEX_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    CODEX_CONFIG.write_text(stripped.rstrip("\n") + ("\n\n" if stripped.strip() else "") + block)
+    say(f"  Codex: [otel] block in {CODEX_CONFIG}")
+
+
+def remove_codex():
+    if CODEX_CONFIG.exists():
+        text = CODEX_CONFIG.read_text()
+        CODEX_CONFIG.write_text(re.sub(r"\n*" + re.escape(MARK_BEGIN) + r".*?" + re.escape(MARK_END) + r"\n?", "\n", text, flags=re.S))
+        say("  Codex: [otel] block removed")
+
+
+# ---------------------------------------------------------------- Gemini CLI / Qwen Code
+def setup_gemini_like(name, cfg, dry):
+    path = GEMINI_LIKE[name]
+    data = read_json(path)
+    tel = {"enabled": True, "target": "local", "otlpEndpoint": cfg["otlp_endpoint"], "otlpProtocol": "http",
+           "logPrompts": bool(cfg["log_content"])}
+    if dry:
+        say(f"  would set telemetry in {path}")
+        return
+    backup(path)
+    data["telemetry"] = tel
+    write_json(path, data)
+    say(f"  {name}: telemetry in {path} (auth header comes from {ENV_SH}; source it in your shell profile)")
+
+
+def remove_gemini_like(name):
+    path = GEMINI_LIKE[name]
+    if path.exists():
+        data = read_json(path)
+        if data.pop("telemetry", None) is not None:
+            write_json(path, data)
+            say(f"  {name}: telemetry removed")
+
+
+def write_env_sh(cfg):
+    ENV_SH.write_text(
+        "# agent-telemetry: OTLP auth for agents that read standard OTEL_* env (Gemini CLI, Qwen Code, others)\n"
+        f"export OTEL_EXPORTER_OTLP_HEADERS='Authorization=Bearer%20{cfg['otlp_token']}'\n"
+        f"export OTEL_RESOURCE_ATTRIBUTES='host.name={cfg['device']}'\n")
+    os.chmod(ENV_SH, 0o600)
+
+
+# ---------------------------------------------------------------- importer timer
+def install_timer(cfg, dry):
+    py = sys.executable or "/usr/bin/python3"
+    if dry:
+        say("  would install importer timer (every 5 min)")
+        return
+    if IS_MAC:
+        plist = HOME / f"Library/LaunchAgents/{LAUNCHD_LABEL}.plist"
+        plist.parent.mkdir(parents=True, exist_ok=True)
+        log = HOME / "Library/Logs/agent-telemetry-import.log"
+        plist.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>{LAUNCHD_LABEL}</string>
+  <key>ProgramArguments</key><array><string>{py}</string><string>-I</string><string>{IMPORTER}</string></array>
+  <key>StartInterval</key><integer>300</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardOutPath</key><string>{log}</string>
+  <key>StandardErrorPath</key><string>{log}</string>
+</dict></plist>
+""")
+        run(["launchctl", "unload", str(plist)], check=False)
+        run(["launchctl", "load", "-w", str(plist)])
+        say(f"  importer: launchd {LAUNCHD_LABEL}, every 5 min, log {log}")
+        return
+    units = HOME / ".config/systemd/user"
+    units.mkdir(parents=True, exist_ok=True)
+    (units / f"{UNIT}.service").write_text(
+        "[Unit]\nDescription=agent-telemetry: ship coding-agent transcripts\n\n"
+        f"[Service]\nType=oneshot\nExecStart={py} -I {IMPORTER}\n")
+    (units / f"{UNIT}.timer").write_text(
+        "[Unit]\nDescription=agent-telemetry: ship transcripts every 5 minutes\n\n"
+        "[Timer]\nOnBootSec=2min\nOnUnitActiveSec=5min\n\n[Install]\nWantedBy=timers.target\n")
+    env = dict(os.environ)
+    env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+    run(["systemctl", "--user", "daemon-reload"], env=env)
+    run(["systemctl", "--user", "enable", "--now", f"{UNIT}.timer"], env=env)
+    say(f"  importer: systemd user timer {UNIT}.timer, every 5 min")
+
+
+def remove_timer():
+    if IS_MAC:
+        plist = HOME / f"Library/LaunchAgents/{LAUNCHD_LABEL}.plist"
+        if plist.exists():
+            run(["launchctl", "unload", str(plist)], check=False)
+            plist.unlink()
+    else:
+        env = dict(os.environ)
+        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        run(["systemctl", "--user", "disable", "--now", f"{UNIT}.timer"], check=False, env=env)
+        for ext in ("service", "timer"):
+            (HOME / f".config/systemd/user/{UNIT}.{ext}").unlink(missing_ok=True)
+    say("  importer timer removed")
+
+
+# ---------------------------------------------------------------- tee proxy
+def allow_hosts_regex(hosts):
+    return "^(" + "|".join(re.escape(h) for h in hosts) + ")(:443)?$"
+
+
+def setup_proxy(cfg, dry):
+    hosts = cfg["tee_hosts"]
+    if dry:
+        say(f"  would start tee proxy on 127.0.0.1:{cfg['tee_port']} decrypting only {hosts}")
+        return
+    CERT_DIR.mkdir(parents=True, exist_ok=True)
+    os.chmod(CERT_DIR, 0o700)
+    PROXY_ENV.write_text(
+        f"TEE_TARGET={cfg['otlp_endpoint']}\nTEE_TOKEN={cfg['otlp_token']}\n"
+        f"TEE_ALLOW_HOSTS={allow_hosts_regex(hosts)}\nTEE_PORT={cfg['tee_port']}\n")
+    os.chmod(PROXY_ENV, 0o600)
+    if shutil.which("docker"):
+        env = dict(os.environ, PROXY_ENV=str(PROXY_ENV), CERT_DIR=str(CERT_DIR),
+                   UID_GID=f"{os.getuid()}:{os.getgid()}", TEE_PORT=str(cfg["tee_port"]))
+        run(["docker", "compose", "-f", str(REPO / "proxy/docker-compose.yml"), "up", "-d"], env=env)
+        cfg["tee_runner"] = "docker"
+    elif shutil.which("mitmdump"):
+        install_native_proxy(cfg)
+        cfg["tee_runner"] = "native"
+    else:
+        raise SystemExit("Tee proxy needs docker or mitmproxy (mitmdump) installed.")
+    for _ in range(60):
+        if (CERT_DIR / "mitmproxy-ca-cert.pem").exists() and port_open(cfg["tee_port"]):
+            break
+        time.sleep(1)
+    else:
+        raise SystemExit(f"Tee proxy is not listening on 127.0.0.1:{cfg['tee_port']}; check its logs.")
+    say(f"  tee proxy: 127.0.0.1:{cfg['tee_port']} ({cfg['tee_runner']}), decrypts only {', '.join(hosts)}")
+
+
+def port_open(port):
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=2):
+            return True
+    except OSError:
+        return False
+
+
+def install_native_proxy(cfg):
+    mitm = shutil.which("mitmdump")
+    args = [mitm, "--listen-host", "127.0.0.1", "--listen-port", str(cfg["tee_port"]), "--set", f"confdir={CERT_DIR}",
+            "--set", "flow_detail=0", "--allow-hosts", allow_hosts_regex(cfg["tee_hosts"]), "-s", str(REPO / "proxy/tee_otlp.py")]
+    envs = {"TEE_TARGET": cfg["otlp_endpoint"], "TEE_TOKEN": cfg["otlp_token"]}
+    if IS_MAC:
+        plist = HOME / f"Library/LaunchAgents/{LAUNCHD_PROXY_LABEL}.plist"
+        arr = "".join(f"<string>{a}</string>" for a in args)
+        envd = "".join(f"<key>{k}</key><string>{v}</string>" for k, v in envs.items())
+        plist.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>{LAUNCHD_PROXY_LABEL}</string>
+  <key>ProgramArguments</key><array>{arr}</array>
+  <key>EnvironmentVariables</key><dict>{envd}</dict>
+  <key>KeepAlive</key><true/><key>RunAtLoad</key><true/>
+</dict></plist>
+""")
+        os.chmod(plist, 0o600)
+        run(["launchctl", "unload", str(plist)], check=False)
+        run(["launchctl", "load", "-w", str(plist)])
+    else:
+        unit = HOME / ".config/systemd/user/agent-telemetry-proxy.service"
+        unit.write_text("[Unit]\nDescription=agent-telemetry tee proxy\n\n[Service]\n"
+                        f"EnvironmentFile={PROXY_ENV}\nExecStart={' '.join(args)}\nRestart=always\n\n"
+                        "[Install]\nWantedBy=default.target\n")
+        env = dict(os.environ)
+        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        run(["systemctl", "--user", "daemon-reload"], env=env)
+        run(["systemctl", "--user", "enable", "--now", "agent-telemetry-proxy.service"], env=env)
+
+
+def remove_proxy(cfg):
+    runner = cfg.get("tee_runner")
+    if runner == "docker":
+        env = dict(os.environ, PROXY_ENV=str(PROXY_ENV), CERT_DIR=str(CERT_DIR), UID_GID="0:0")
+        run(["docker", "compose", "-f", str(REPO / "proxy/docker-compose.yml"), "down"], check=False, env=env)
+    elif runner == "native":
+        if IS_MAC:
+            plist = HOME / f"Library/LaunchAgents/{LAUNCHD_PROXY_LABEL}.plist"
+            run(["launchctl", "unload", str(plist)], check=False)
+            plist.unlink(missing_ok=True)
+        else:
+            env = dict(os.environ)
+            env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+            run(["systemctl", "--user", "disable", "--now", "agent-telemetry-proxy.service"], check=False, env=env)
+            (HOME / ".config/systemd/user/agent-telemetry-proxy.service").unlink(missing_ok=True)
+    if runner:
+        say("  tee proxy stopped")
+
+
+# ---------------------------------------------------------------- checks
+def check_otlp(cfg):
+    req = urllib.request.Request(cfg["otlp_endpoint"].rstrip("/") + "/v1/traces", data=b"{}", method="POST",
+                                 headers={"Content-Type": "application/json",
+                                          "Authorization": f"Bearer {cfg['otlp_token']}"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return f"ok ({r.status})"
+    except urllib.error.HTTPError as e:
+        return "token rejected (401)" if e.code == 401 else f"reachable, HTTP {e.code}"
+    except Exception as e:
+        return f"unreachable: {e}"
+
+
+def check_ingest(cfg):
+    if not cfg.get("ingest_password"):
+        return "not configured"
+    q = urllib.parse.quote("INSERT INTO agents.transcript_events FORMAT JSONEachRow")
+    req = urllib.request.Request(f"{cfg['ingest_url'].rstrip('/')}/?query={q}", data=b"", method="POST")
+    tok = base64.b64encode(f"{cfg['ingest_user']}:{cfg['ingest_password']}".encode()).decode()
+    req.add_header("Authorization", f"Basic {tok}")
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return f"ok ({r.status})"
+    except urllib.error.HTTPError as e:
+        return f"HTTP {e.code}: {e.read()[:120].decode(errors='replace')}"
+    except Exception as e:
+        return f"unreachable: {e}"
+
+
+# ---------------------------------------------------------------- commands
+def cmd_setup(a):
+    cfg = read_json(CONFIG)
+    endpoint = a.otlp_endpoint or cfg.get("otlp_endpoint") or input("OTLP endpoint (http://HOST:4318): ").strip()
+    token = a.otlp_token or cfg.get("otlp_token") or getpass.getpass("OTLP token: ").strip()
+    default_ingest = f"{urllib.parse.urlparse(endpoint).scheme}://{host_of(endpoint)}:8123"
+    cfg.update({
+        "otlp_endpoint": endpoint.rstrip("/"),
+        "otlp_token": token,
+        "ingest_url": (a.ingest_url or cfg.get("ingest_url") or default_ingest).rstrip("/"),
+        "ingest_user": a.ingest_user or cfg.get("ingest_user") or "telemetry_ingest",
+        "ingest_password": a.ingest_password if a.ingest_password is not None else cfg.get("ingest_password", ""),
+        "device": a.device or cfg.get("device") or socket.gethostname().split(".")[0],
+        "log_content": a.log_content if a.log_content is not None else cfg.get("log_content", False),
+        "tee_hosts": [h.strip() for h in a.tee_hosts.split(",") if h.strip()] if a.tee_hosts is not None else cfg.get("tee_hosts", []),
+        "tee_port": a.tee_port or cfg.get("tee_port", 3128),
+    })
+    roots = [{"agent": "claude", "path": "~/.claude/projects"}, {"agent": "codex", "path": "~/.codex/sessions"}]
+    for spec in a.extra_root or [r for r in cfg.get("extra_roots", [])]:
+        if isinstance(spec, dict):
+            roots.append(spec)
+            continue
+        agent, _, rest = spec.partition(":")
+        path, _, device = rest.partition(":")
+        roots.append({"agent": agent, "path": path, **({"device": device} if device else {})})
+    cfg["extra_roots"] = roots[2:]
+    cfg["roots"] = roots
+    agents = [x.strip() for x in a.agents.split(",")] if a.agents else detect_agents()
+    cfg["agents"] = agents
+    say(f"device={cfg['device']} endpoint={cfg['otlp_endpoint']} agents={','.join(agents) or 'none'}")
+    say(f"  OTLP check: {check_otlp(cfg)}")
+    say(f"  ingest check: {check_ingest(cfg)}")
+    if not a.dry_run:
+        CONF_DIR.mkdir(parents=True, exist_ok=True)
+        os.chmod(CONF_DIR, 0o700)
+        write_env_sh(cfg)
+    if cfg["tee_hosts"]:
+        setup_proxy(cfg, a.dry_run)
+    elif cfg.get("tee_runner"):
+        remove_proxy(cfg)
+        cfg.pop("tee_runner", None)
+    if "claude" in agents:
+        setup_claude(cfg, a.dry_run)
+    if "codex" in agents:
+        setup_codex(cfg, a.dry_run, a.force)
+    for name in GEMINI_LIKE:
+        if name in agents:
+            setup_gemini_like(name, cfg, a.dry_run)
+    if cfg.get("ingest_password") and not a.no_timer:
+        install_timer(cfg, a.dry_run)
+    if not a.dry_run:
+        write_json(CONFIG, cfg, 0o600)
+        say(f"Saved {CONFIG}. New agent sessions pick up the changes; restart running ones.")
+
+
+def cmd_status(_a):
+    cfg = read_json(CONFIG)
+    if not cfg:
+        raise SystemExit("Not set up. Run: agent-telemetry setup")
+    say(f"device:   {cfg['device']}")
+    say(f"agents:   {', '.join(cfg.get('agents', []))}")
+    say(f"OTLP:     {cfg['otlp_endpoint']} -> {check_otlp(cfg)}")
+    say(f"ingest:   {cfg['ingest_url']} -> {check_ingest(cfg)}")
+    say(f"roots:    {', '.join(r['agent'] + ':' + r['path'] + (':' + r['device'] if r.get('device') else '') for r in cfg.get('roots', []))}")
+    if cfg.get("tee_hosts"):
+        up = port_open(cfg["tee_port"])
+        say(f"tee:      127.0.0.1:{cfg['tee_port']} {'up' if up else 'DOWN (Claude non-Anthropic traffic will fail)'}; hosts {', '.join(cfg['tee_hosts'])}")
+
+
+def cmd_import(a):
+    args = [sys.executable, "-I", str(IMPORTER)] + (["--full"] if a.full else [])
+    for r in a.root or []:
+        args += ["--root", r]
+    os.execv(sys.executable, args)
+
+
+def cmd_uninstall(_a):
+    cfg = read_json(CONFIG)
+    remove_claude(cfg)
+    remove_codex()
+    for name in GEMINI_LIKE:
+        remove_gemini_like(name)
+    remove_timer()
+    remove_proxy(cfg)
+    say(f"Done. Config kept in {CONF_DIR} (delete it to forget the server and token).")
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="agent-telemetry", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("setup", help="configure this device")
+    s.add_argument("--otlp-endpoint", help="collector OTLP/HTTP base URL, e.g. http://HOST:4318")
+    s.add_argument("--otlp-token", help="server OTLP_TOKEN")
+    s.add_argument("--ingest-url", help="ClickHouse HTTP URL for transcripts (default: same host, port 8123)")
+    s.add_argument("--ingest-user", help="default telemetry_ingest")
+    s.add_argument("--ingest-password", help="server CLICKHOUSE_INGEST_PASSWORD; omit to skip transcript shipping")
+    s.add_argument("--device", help="name for this device in the data (default: hostname)")
+    s.add_argument("--agents", help="comma list: claude,codex,gemini,qwen (default: detected)")
+    s.add_argument("--log-content", dest="log_content", action="store_true", default=None,
+                   help="include prompt text and tool details in OTel data")
+    s.add_argument("--no-log-content", dest="log_content", action="store_false")
+    s.add_argument("--tee-hosts", help="comma list of telemetry hosts to copy via the local tee proxy ('' to disable)")
+    s.add_argument("--tee-port", type=int)
+    s.add_argument("--extra-root", action="append", metavar="AGENT:PATH[:DEVICE]",
+                   help="extra transcript folder to ship, e.g. claude:/backup/.claude/projects:laptop")
+    s.add_argument("--no-timer", action="store_true", help="do not install the importer timer")
+    s.add_argument("--force", action="store_true", help="replace an existing unmanaged Codex [otel] table")
+    s.add_argument("--dry-run", action="store_true")
+    s.set_defaults(fn=cmd_setup)
+    sub.add_parser("status", help="show config and check the connection").set_defaults(fn=cmd_status)
+    i = sub.add_parser("import", help="ship transcripts now")
+    i.add_argument("--full", action="store_true")
+    i.add_argument("--root", action="append", metavar="AGENT:PATH[:DEVICE]")
+    i.set_defaults(fn=cmd_import)
+    sub.add_parser("uninstall", help="revert agent config, timers and proxy").set_defaults(fn=cmd_uninstall)
+    a = ap.parse_args()
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()
