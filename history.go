@@ -319,7 +319,7 @@ func scanHistory(agents []string) (historyScan, error) {
 				if e != nil {
 					return errors.New("history folder unreadable")
 				}
-				if item.Type().IsRegular() && strings.HasSuffix(item.Name(), ".jsonl") {
+				if item.Type().IsRegular() && strings.HasSuffix(item.Name(), ".jsonl") && !strings.HasPrefix(item.Name(), "._") {
 					return s.parse(p, a)
 				}
 				return nil

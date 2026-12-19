@@ -70,6 +70,12 @@ func TestHistory(t *testing.T) {
 		}
 		db.Close()
 	}
+	if e = os.WriteFile(filepath.Join(dir, "projects", "._private.jsonl"), []byte("\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if scan, e = scanHistory([]string{"claude", "codex", "opencode"}); e != nil || len(scan.rows) != 6 || scan.malformed != 0 {
+		t.Fatal("AppleDouble sidecar scanned", e, len(scan.rows), scan.malformed)
+	}
 	if e = os.WriteFile(filepath.Join(dir, "projects", "bad.jsonl"), []byte("{"), 0600); e != nil {
 		t.Fatal(e)
 	}
