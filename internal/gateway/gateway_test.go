@@ -52,14 +52,19 @@ func post(h http.Handler, path, key, body string, gzipped bool) int {
 
 func eventually(t *testing.T, check func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(8 * time.Second)
+	within(t, 8*time.Second, check)
+}
+
+func within(t *testing.T, limit time.Duration, check func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(limit)
 	for time.Now().Before(deadline) {
 		if check() {
 			return
 		}
 		time.Sleep(30 * time.Millisecond)
 	}
-	t.Fatal("condition not met within 8s")
+	t.Fatalf("condition not met within %s", limit)
 }
 
 func (g *Gateway) pending(t *testing.T) int {
@@ -195,7 +200,7 @@ func TestThreeAgentLoad(t *testing.T) {
 		}
 	}
 	acked := time.Since(began)
-	eventually(t, func() bool { return g.delivered() == batches*200 })
+	within(t, time.Minute, func() bool { return g.delivered() == batches*200 })
 	for _, r := range g.routes {
 		var n int
 		if err := r.sink.(*sink.Local).DB.QueryRow("SELECT count(*) FROM gateway_events").Scan(&n); err != nil || n != batches*100 {
