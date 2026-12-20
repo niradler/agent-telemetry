@@ -3,6 +3,7 @@ package history
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -29,8 +30,15 @@ const ddl = `CREATE TABLE IF NOT EXISTS history_events(
 const duckDBInsert = `INSERT OR REPLACE INTO history_events SELECT unnest(from_json(?, '[{"agent":"VARCHAR","session_key":"VARCHAR","event_id":"VARCHAR","ts":"BIGINT","kind":"VARCHAR","input_tokens":"BIGINT","output_tokens":"BIGINT","cache_read":"BIGINT","cache_write":"BIGINT","tools":"INTEGER","prompts":"INTEGER"}]'), recursive:=true)`
 
 func Write(ctx context.Context, d config.Destination, rows []Event) error {
+	return write(ctx, d, rows, nil)
+}
+
+func write(ctx context.Context, d config.Destination, rows []Event, details []observation) error {
 	if d.Type == config.ClickHouse {
-		return writeClickHouse(ctx, d, rows)
+		if err := writeClickHouse(ctx, d, "agents.history_events", rows); err != nil {
+			return err
+		}
+		return writeClickHouse(ctx, d, "agents.history_observations", details)
 	}
 	db, err := store.Open(ctx, d.Type, d.Path)
 	if err != nil {
@@ -65,13 +73,18 @@ func Write(ctx context.Context, d config.Destination, rows []Event) error {
 			return fmt.Errorf("insert history rows: %w", err)
 		}
 	}
+	if len(details) > 0 {
+		if err := writeDetails(ctx, tx, d.Type, details); err != nil {
+			return err
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("commit history rows: %w", err)
 	}
 	return nil
 }
 
-func writeClickHouse(ctx context.Context, d config.Destination, rows []Event) error {
+func writeClickHouse[T any](ctx context.Context, d config.Destination, table string, rows []T) error {
 	target := clickhouse.Target{Endpoint: d.Endpoint, User: d.User, Password: d.Credential()}
 	for batch := range slices.Chunk(rows, clickHouseChunk) {
 		var body bytes.Buffer
@@ -81,7 +94,7 @@ func writeClickHouse(ctx context.Context, d config.Destination, rows []Event) er
 				return fmt.Errorf("encode history row: %w", err)
 			}
 		}
-		if err := target.InsertJSONRows(ctx, "agents.history_events", body.Bytes()); err != nil {
+		if err := target.InsertJSONRows(ctx, table, body.Bytes()); err != nil {
 			return err
 		}
 	}
@@ -89,6 +102,10 @@ func writeClickHouse(ctx context.Context, d config.Destination, rows []Event) er
 }
 
 func Run(ctx context.Context, cfg config.Config, targets string, dry bool, w io.Writer) error {
+	return Import(ctx, cfg, targets, dry, false, w)
+}
+
+func Import(ctx context.Context, cfg config.Config, targets string, dry, details bool, w io.Writer) error {
 	names := strings.Split(targets, ",")
 	var dests []config.Destination
 	for _, d := range cfg.Destinations {
@@ -104,7 +121,7 @@ func Run(ctx context.Context, cfg config.Config, targets string, dry bool, w io.
 		return errors.New("select database names with --to local,analytics")
 	}
 	started := time.Now()
-	scan, err := Collect(ctx, cfg.Agents)
+	scan, err := collect(ctx, cfg.Agents, details)
 	if err != nil {
 		return err
 	}
@@ -123,13 +140,23 @@ func Run(ctx context.Context, cfg config.Config, targets string, dry bool, w io.
 	if scan.Malformed > 0 {
 		return errors.New("malformed history, no writes made")
 	}
+	if details {
+		fmt.Fprintf(w, "Observations: %d (includes project and tool labels)\n", len(scan.details))
+	}
 	if dry {
 		return nil
 	}
 	for _, d := range dests {
 		rows := scan.Rows
+		obs := scan.details
 		if d.Agents != nil {
 			rows = nil
+			obs = nil
+			for _, o := range scan.details {
+				if config.Matches(d.Agents, o.Agent) {
+					obs = append(obs, o)
+				}
+			}
 			for _, r := range scan.Rows {
 				if config.Matches(d.Agents, r.Agent) {
 					rows = append(rows, r)
@@ -140,10 +167,30 @@ func Run(ctx context.Context, cfg config.Config, targets string, dry bool, w io.
 			continue
 		}
 		started = time.Now()
-		if err := Write(ctx, d, rows); err != nil {
+		if err := write(ctx, d, rows, obs); err != nil {
 			return fmt.Errorf("%s: %w", d.Name, err)
 		}
 		fmt.Fprintf(w, "%s: %d records in %s\n", d.Name, len(rows), time.Since(started))
+	}
+	return nil
+}
+
+func writeDetails(ctx context.Context, tx *sql.Tx, engine config.DestinationType, data []observation) error {
+	if _, err := tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS history_observations(agent VARCHAR,session_key VARCHAR,event_id VARCHAR,ordinal INTEGER,ts BIGINT,kind VARCHAR,label VARCHAR,request_input BIGINT,context_limit BIGINT,server VARCHAR,method VARCHAR,status VARCHAR,duration_ms BIGINT,skill_bytes BIGINT,PRIMARY KEY(agent,session_key,event_id,ordinal))"); err != nil {
+		return fmt.Errorf("create history_observations: %w", err)
+	}
+	for batch := range slices.Chunk(data, localChunk) {
+		payload, e := json.Marshal(batch)
+		if e != nil {
+			return fmt.Errorf("write history observations: %w", e)
+		}
+		query := `INSERT OR REPLACE INTO history_observations SELECT value->>'agent',value->>'session_key',value->>'event_id',value->>'ordinal',value->>'ts',value->>'kind',value->>'label',value->>'request_input',value->>'context_limit',value->>'server',value->>'method',value->>'status',value->>'duration_ms',value->>'skill_bytes' FROM json_each(?)`
+		if engine == config.DuckDB {
+			query = `INSERT OR REPLACE INTO history_observations SELECT unnest(from_json(?, '[{"agent":"VARCHAR","session_key":"VARCHAR","event_id":"VARCHAR","ordinal":"INTEGER","ts":"BIGINT","kind":"VARCHAR","label":"VARCHAR","request_input":"BIGINT","context_limit":"BIGINT","server":"VARCHAR","method":"VARCHAR","status":"VARCHAR","duration_ms":"BIGINT","skill_bytes":"BIGINT"}]'), recursive:=true)`
+		}
+		if _, e = tx.ExecContext(ctx, query, string(payload)); e != nil {
+			return fmt.Errorf("write history observations: %w", e)
+		}
 	}
 	return nil
 }

@@ -1,0 +1,1180 @@
+{
+  "uid": "agent-patterns",
+  "title": "Work patterns",
+  "schemaVersion": 41,
+  "version": 1,
+  "time": {
+    "from": "now-1y",
+    "to": "now"
+  },
+  "timezone": "utc",
+  "templating": {
+    "list": [
+      {
+        "type": "custom",
+        "name": "source",
+        "label": "Agent",
+        "multi": true,
+        "includeAll": true,
+        "query": "claude_code,codex,opencode",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "type": "custom",
+        "name": "zone",
+        "label": "Time zone",
+        "query": "UTC,Asia/Jerusalem,America/New_York,America/Los_Angeles,Europe/London,Europe/Berlin,Asia/Kolkata,Asia/Tokyo,Australia/Sydney",
+        "current": {
+          "text": "UTC",
+          "value": "UTC"
+        },
+        "multi": false,
+        "includeAll": false
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Busiest hour",
+      "description": "Each bar counts distinct five-minute intervals containing activity across all agents. Concurrent sessions count once. Gaps mean no recorded events and do not establish user inactivity. Choose the reporting time zone above.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT concat(leftPad(toString(hr),2,'0'),':00') AS total FROM (SELECT toHour(toTimeZone(toDateTime(ts),${zone:singlequote})) AS hr,uniqExact(intDiv(ts,300)) AS slots,uniqExact(toDate(toTimeZone(toDateTime(ts),${zone:singlequote}))) AS days,sum(tools) AS tools,sum(prompts) AS prompts FROM agents.history_events FINAL WHERE if(agent='claude','claude_code',agent) IN (${source:singlequote}) AND $__timeFilter(toDateTime(ts)) GROUP BY hr) ORDER BY slots DESC,hr LIMIT 1"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 29
+        },
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#54D8B0"
+          },
+          "unit": "string",
+          "decimals": 0,
+          "noValue": "\u2014"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 2,
+      "title": "Quietest hour",
+      "description": "Each bar counts distinct five-minute intervals containing activity across all agents. Concurrent sessions count once. Gaps mean no recorded events and do not establish user inactivity. Choose the reporting time zone above.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT concat(leftPad(toString(number),2,'0'),':00') AS total FROM numbers(24) AS h LEFT JOIN (SELECT toHour(toTimeZone(toDateTime(ts),${zone:singlequote})) AS hr,uniqExact(intDiv(ts,300)) AS slots,uniqExact(toDate(toTimeZone(toDateTime(ts),${zone:singlequote}))) AS days,sum(tools) AS tools,sum(prompts) AS prompts FROM agents.history_events FINAL WHERE if(agent='claude','claude_code',agent) IN (${source:singlequote}) AND $__timeFilter(toDateTime(ts)) GROUP BY hr) AS activity ON number=hr ORDER BY slots,number LIMIT 1"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 29
+        },
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#77AAFF"
+          },
+          "unit": "string",
+          "decimals": 0,
+          "noValue": "\u2014"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 3,
+      "title": "Active days",
+      "description": "Each bar counts distinct five-minute intervals containing activity across all agents. Concurrent sessions count once. Gaps mean no recorded events and do not establish user inactivity. Choose the reporting time zone above.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT uniqExact(toDate(toTimeZone(toDateTime(ts),${zone:singlequote}))) AS total FROM agents.history_events FINAL WHERE if(agent='claude','claude_code',agent) IN (${source:singlequote}) AND $__timeFilter(toDateTime(ts))"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 29
+        },
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#E4EAF3"
+          },
+          "unit": "locale",
+          "decimals": 0,
+          "noValue": "\u2014"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 4,
+      "title": "Folders",
+      "description": "Distinct first observed working directory basenames.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT uniqExactIf(folder,folder!='') AS total FROM (SELECT session_key,agent AS client, min(ts) AS started, max(ts) AS ended, sum(tools) AS calls,sum(prompts) AS users, sum(output_tokens) AS generated,sum(input_tokens) AS fresh,arraySort(groupArray(ts)) AS ticks,arraySum(arrayFilter(x->x<=300,arrayDifference(ticks))) AS active_seconds FROM agents.history_events FINAL WHERE if(agent='claude','claude_code',agent) IN (${source:singlequote}) AND $__timeFilter(toDateTime(ts)) GROUP BY session_key,agent) AS a LEFT JOIN (SELECT session_key,argMin(label,ts) AS folder FROM agents.observations WHERE kind='project' GROUP BY session_key) AS b USING (session_key)"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 29
+        },
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#BD9DFF"
+          },
+          "unit": "locale",
+          "decimals": 0,
+          "noValue": "\u2014"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 5,
+      "title": "Shell commands",
+      "description": "Leading program only, from a restricted list. Wrappers, assignments, aliases and compound scripts may be classified as other. OpenCode shell denotes its generic shell tool. A failed exit can be an expected negative result.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT count() AS n FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='command'"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 29
+        },
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#E4EAF3"
+          },
+          "unit": "locale",
+          "decimals": 0,
+          "noValue": "\u2014"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 6,
+      "title": "Failed commands",
+      "description": "Leading program only, from a restricted list. Wrappers, assignments, aliases and compound scripts may be classified as other. OpenCode shell denotes its generic shell tool. A failed exit can be an expected negative result.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 3
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT countIf(status IN ('failed','error')) AS total FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='command'"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 29
+        },
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#FF8277"
+          },
+          "unit": "locale",
+          "decimals": 0,
+          "noValue": "\u2014"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 7,
+      "title": "When work happens / Active five-minute intervals by hour",
+      "description": "Each bar counts distinct five-minute intervals containing activity across all agents. Concurrent sessions count once. Gaps mean no recorded events and do not establish user inactivity. Choose the reporting time zone above.",
+      "type": "barchart",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 3,
+        "w": 15,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT leftPad(toString(number),2,'0') AS Hour, slots AS Activity FROM numbers(24) AS h LEFT JOIN (SELECT toHour(toTimeZone(toDateTime(ts),${zone:singlequote})) AS hr,uniqExact(intDiv(ts,300)) AS slots,uniqExact(toDate(toTimeZone(toDateTime(ts),${zone:singlequote}))) AS days,sum(tools) AS tools,sum(prompts) AS prompts FROM agents.history_events FINAL WHERE if(agent='claude','claude_code',agent) IN (${source:singlequote}) AND $__timeFilter(toDateTime(ts)) GROUP BY hr) AS activity ON number=hr ORDER BY number"
+        }
+      ],
+      "options": {
+        "orientation": "vertical",
+        "showValue": "never",
+        "groupWidth": 0.86,
+        "barWidth": 0.9,
+        "legend": {
+          "showLegend": false
+        },
+        "tooltip": {
+          "mode": "single"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#54D8B0"
+          },
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0,
+            "axisSoftMin": 0
+          }
+        }
+      }
+    },
+    {
+      "id": 8,
+      "title": "Most active hours",
+      "description": "Each bar counts distinct five-minute intervals containing activity across all agents. Concurrent sessions count once. Gaps mean no recorded events and do not establish user inactivity. Choose the reporting time zone above.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 15,
+        "y": 3,
+        "w": 9,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT concat(leftPad(toString(hr),2,'0'),':00') AS Hour,days AS Days,tools AS Tools,prompts AS Users FROM (SELECT toHour(toTimeZone(toDateTime(ts),${zone:singlequote})) AS hr,uniqExact(intDiv(ts,300)) AS slots,uniqExact(toDate(toTimeZone(toDateTime(ts),${zone:singlequote}))) AS days,sum(tools) AS tools,sum(prompts) AS prompts FROM agents.history_events FINAL WHERE if(agent='claude','claude_code',agent) IN (${source:singlequote}) AND $__timeFilter(toDateTime(ts)) GROUP BY hr) ORDER BY slots DESC,hr LIMIT 8"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tools"
+            },
+            "properties": [
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#77AAFF"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "locale"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 135
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "title": "Working folders / Ranked by sessions",
+      "description": "First working directory basename per session. Equal basenames are grouped. Session hours sum event gaps up to five minutes and can overlap across sessions. These are not hours worked.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT if(folder='','Unknown',folder) AS Folder,count() AS Sessions,sum(users) AS Users,sum(calls) AS Tools,round(sum(active_seconds)/3600,1) AS `Session hours`,sum(generated) AS Output,sum(fresh) AS Uncached FROM (SELECT session_key,agent AS client, min(ts) AS started, max(ts) AS ended, sum(tools) AS calls,sum(prompts) AS users, sum(output_tokens) AS generated,sum(input_tokens) AS fresh,arraySort(groupArray(ts)) AS ticks,arraySum(arrayFilter(x->x<=300,arrayDifference(ticks))) AS active_seconds FROM agents.history_events FINAL WHERE if(agent='claude','claude_code',agent) IN (${source:singlequote}) AND $__timeFilter(toDateTime(ts)) GROUP BY session_key,agent) AS a LEFT JOIN (SELECT session_key,argMin(label,ts) AS folder FROM agents.observations WHERE kind='project' GROUP BY session_key) AS b USING (session_key) GROUP BY Folder ORDER BY Sessions DESC,Tools DESC LIMIT 50"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Folder"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 250
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Sessions"
+            },
+            "properties": [
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#BD9DFF"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "locale"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 186
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Session hours"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 10,
+      "title": "Shell mix / Recorded command outcomes",
+      "description": "Leading program only, from a restricted list. Wrappers, assignments, aliases and compound scripts may be classified as other. OpenCode shell denotes its generic shell tool. A failed exit can be an expected negative result.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 11,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT method AS Shell,count() AS Runs,countIf(status IN ('failed','error')) AS Failed,countIf(status='') AS Unknown,100*countIf(status IN ('failed','error'))/nullIf(countIf(status IN ('completed','failed','error')),0) AS `Fail %` FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='command' GROUP BY method ORDER BY Runs DESC"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Runs"
+            },
+            "properties": [
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#77AAFF"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "locale"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Fail %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "title": "Most used programs / First executable",
+      "description": "Leading program only, from a restricted list. Wrappers, assignments, aliases and compound scripts may be classified as other. OpenCode shell denotes its generic shell tool. A failed exit can be an expected negative result.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 11,
+        "y": 21,
+        "w": 13,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT label AS Program,count() AS Runs,uniqExact(session_key) AS Sessions,countIf(status IN ('failed','error')) AS Failed,100*countIf(status IN ('failed','error'))/nullIf(countIf(status IN ('completed','failed','error')),0) AS `Fail %` FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='command' GROUP BY label ORDER BY Runs DESC LIMIT 30"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Runs"
+            },
+            "properties": [
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#54D8B0"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "locale"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 154
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Program"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Fail %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 12,
+      "title": "Skill footprint / Largest files with repeat use",
+      "description": "Current local SKILL.md file size multiplied by distinct sessions with a call or reference. Use this to prioritize review. It is neither measured token use nor execution time. Unknown and ambiguous sizes are excluded.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 30,
+        "w": 24,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT label AS Skill, countIf(kind='skill') AS Invoked,countIf(kind='skill_file') AS Refs,uniqExact(session_key) AS Sessions, max(skill_bytes)/1024 AS `File KiB`,round(max(skill_bytes)*uniqExact(session_key)/1024,1) AS `KiB x sessions` FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind IN ('skill','skill_file') GROUP BY label HAVING max(skill_bytes)>0 AND Sessions>=2 ORDER BY max(skill_bytes)*uniqExact(session_key) DESC LIMIT 25"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Skill"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 260
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "File KiB"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "KiB x sessions"
+            },
+            "properties": [
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#F6B866"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 240
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 13,
+      "title": "Skills seen in long sessions / At least 30 active minutes",
+      "description": "Association only. Session duration is not time spent on a skill.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 39,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT label AS Skill,uniqExact(session_key) AS Sessions,round(medianExact(active_seconds)/60) AS `Median min`,sum(calls) AS Tools FROM (SELECT DISTINCT label,session_key FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind IN ('skill','skill_file')) AS skills INNER JOIN (SELECT session_key,agent AS client, min(ts) AS started, max(ts) AS ended, sum(tools) AS calls,sum(prompts) AS users, sum(output_tokens) AS generated,sum(input_tokens) AS fresh,arraySort(groupArray(ts)) AS ticks,arraySum(arrayFilter(x->x<=300,arrayDifference(ticks))) AS active_seconds FROM agents.history_events FINAL WHERE if(agent='claude','claude_code',agent) IN (${source:singlequote}) AND $__timeFilter(toDateTime(ts)) GROUP BY session_key,agent) AS rollup USING(session_key) WHERE active_seconds>=1800 GROUP BY label ORDER BY Sessions DESC LIMIT 20"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Skill"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 210
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Median min"
+            },
+            "properties": [
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#BD9DFF"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "locale"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 151
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 14,
+      "title": "Tools with errors / Known outcomes only",
+      "description": "Recorded tool-result errors. A call may also appear on the MCP or shell dashboard. Do not sum across the different perspectives.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 39,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT label AS Tool,countIf(status IN ('failed','error')) AS Failed,countIf(status IN ('completed','failed','error')) AS Known,100*countIf(status IN ('failed','error'))/nullIf(countIf(status IN ('completed','failed','error')),0) AS `Fail %` FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='tool' GROUP BY label HAVING Failed>0 ORDER BY Failed DESC LIMIT 30"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tool"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 224
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Failed"
+            },
+            "properties": [
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FF8277"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "locale"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 120
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Fail %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "links": [
+    {
+      "keepTime": true,
+      "url": "/d/agents/coding-agents",
+      "title": "Cache & usage",
+      "type": "link",
+      "includeVars": true
+    },
+    {
+      "keepTime": true,
+      "url": "/d/agent-operations/agent-operations",
+      "title": "MCP, skills & context",
+      "type": "link",
+      "includeVars": true
+    },
+    {
+      "keepTime": true,
+      "url": "/d/agent-history/session-history",
+      "title": "Session timeline",
+      "type": "link"
+    }
+  ]
+}
