@@ -62,6 +62,7 @@ and no proxy listening, Claude Code's non-Anthropic traffic fails.
   - Claude Code and Codex rewrite their own settings files (preferences, plugins), so `apply` and `restore` refuse with
     "changed since the last apply" afterwards. Codex 0.179 also dropped the gateway's `# BEGIN agent-telemetry gateway`
     markers and expanded `[otel]` into sub-tables, so `apply` refuses Codex until that block is removed by hand.
+    Fixed in v0.3.1: `apply` and `restore` own keys by receiver key instead of a file fingerprint.
   - Claude Code processes started before the switch still trust only the old CA; restart them, or their pinned
     telemetry fails the TLS handshake (`client TLS handshake failed` in `.gateway/proxy.log`).
 

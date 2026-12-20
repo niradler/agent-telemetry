@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/pelletier/go-toml/v2"
+
 	"github.com/niradler/agent-telemetry/internal/config"
 	"github.com/niradler/agent-telemetry/internal/proxy"
+	"github.com/niradler/agent-telemetry/internal/state"
 )
 
 func testConfig() config.Config {
@@ -68,18 +72,92 @@ func TestApplyRefusesForeignSettings(t *testing.T) {
 	}
 }
 
-func TestApplyRefusesChangedSettings(t *testing.T) {
+func TestApplySurvivesAgentRewrites(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	cfg := config.Config{Port: config.DefaultPort, Agents: []config.Agent{config.Claude}}
-	if err := Configure(cfg, dir, Apply, io.Discard); err != nil {
+	t.Setenv("CODEX_HOME", dir)
+	claude, codex := filepath.Join(dir, "settings.json"), filepath.Join(dir, "config.toml")
+	write := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(claude, `{"model":"a","env":{"FOO":"bar","OTEL_LOG_USER_PROMPTS":"1"}}`)
+	write(codex, "model = \"test\"\n\n[mcp_servers.x]\ncommand = \"y\"\n")
+	if err := Configure(testConfig(), dir, Apply, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"model":"changed"}`), 0o600); err != nil {
+	key, err := state.ExistingKey(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Configure(cfg, dir, Restore, io.Discard); err == nil {
-		t.Fatal("restore replaced settings edited after apply")
+	write(claude, `{"theme":"dark","env":{"NEW":"1","FOO":"bar","OTEL_LOG_USER_PROMPTS":"0","OTEL_EXPORTER_OTLP_HEADERS":"x-gateway-key=`+key+`","OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:14320/claude"},"model":"a"}`)
+	write(codex, `model = "test"
+notify = ["x"]
+
+[mcp_servers.x]
+command = "y"
+
+[otel]
+log_user_prompt = false
+
+[otel.exporter.otlp-http]
+endpoint = "http://127.0.0.1:14320/codex/v1/logs"
+protocol = "binary"
+
+[otel.exporter.otlp-http.headers]
+x-gateway-key = "`+key+`"
+
+[plugins.z]
+enabled = true
+`)
+	if err := Configure(testConfig(), dir, Apply, io.Discard); err != nil {
+		t.Fatalf("apply after the agents rewrote their files: %v", err)
+	}
+	var tomlSettings map[string]any
+	data, _ := os.ReadFile(codex)
+	if err := toml.Unmarshal(data, &tomlSettings); err != nil {
+		t.Fatal(err)
+	}
+	if tomlSettings["plugins"] == nil || tomlSettings["notify"] == nil || bytes.Count(data, []byte("[otel]")) != 1 || !bytes.Contains(data, []byte(blockBegin)) {
+		t.Fatalf("Codex apply lost settings or duplicated otel:\n%s", data)
+	}
+	if err := Configure(testConfig(), dir, Restore, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	var restored struct {
+		Theme, Model string
+		Env          map[string]string
+	}
+	data, _ = os.ReadFile(claude)
+	if err := json.Unmarshal(data, &restored); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"FOO": "bar", "NEW": "1", "OTEL_LOG_USER_PROMPTS": "1"}
+	if restored.Theme != "dark" || restored.Model != "a" || !maps.Equal(restored.Env, want) {
+		t.Fatalf("Claude restore = %+v, want theme, model and env %v", restored, want)
+	}
+	tomlSettings = nil
+	data, _ = os.ReadFile(codex)
+	if err := toml.Unmarshal(data, &tomlSettings); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := tomlSettings["otel"]; ok || tomlSettings["plugins"] == nil || tomlSettings["mcp_servers"] == nil {
+		t.Fatalf("Codex restore kept otel or lost settings:\n%s", data)
+	}
+}
+
+func TestApplyRefusesForeignExpandedCodexOtel(t *testing.T) {
+	foreign := "[otel]\nlog_user_prompt = true\n\n[otel.exporter.otlp-http.headers]\nx-gateway-key = \"someone-else\"\n"
+	if _, err := patchCodex([]byte(foreign), "http://127.0.0.1:14320/codex", "ours"); err == nil {
+		t.Fatal("took over an otel table with another key")
+	}
+	if got, err := unpatchCodex([]byte(foreign), "ours"); err != nil || string(got) != foreign {
+		t.Fatalf("restore touched a foreign otel table: %v\n%s", err, got)
+	}
+	if _, err := patchCodex([]byte("otel.exporter = \"x\"\n"), "http://127.0.0.1:14320/codex", "ours"); err == nil {
+		t.Fatal("took over a dotted otel key")
 	}
 }
 

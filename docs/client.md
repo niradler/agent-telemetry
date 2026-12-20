@@ -68,8 +68,7 @@ Gateway route `{"name": "box", "type": "otlp", "endpoint": "http://127.0.0.1:143
 the token, queues on disk and forwards through the tunnel, so the gateway needs no credential in its environment.
 Telemetry an organization pins elsewhere reaches the gateway through its [proxy](proxy.md); setup removes the mitmproxy
 runner earlier versions installed. Live prompt text and tool details stop (the gateway strips them); the transcript importer still ships full sessions.
-Re-running Python setup keeps the gateway's keys, but it rewrites `settings.json`, so `agent-telemetry-gateway restore`
-then refuses until you review the file.
+Re-running Python setup keeps the gateway's keys; `agent-telemetry-gateway restore` removes only those.
 
 ## Extra transcript folders
 
