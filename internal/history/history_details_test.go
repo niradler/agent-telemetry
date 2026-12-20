@@ -3,6 +3,8 @@ package history
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -129,6 +131,39 @@ INSERT INTO part VALUES('p',104000,'{"type":"tool","tool":"read"}','legacy');`)
 		}
 		if o.Kind == "command" && (o.Status != "error" || o.Label != "git") {
 			t.Fatal(o)
+		}
+	}
+}
+
+func TestDetailDestinationScope(t *testing.T) {
+	dir := seed(t)
+	d := config.Destination{Name: "local", Type: config.SQLite, Path: filepath.Join(dir, "test.db"), Agents: []config.Agent{config.Claude}}
+	cfg := config.Config{Agents: []config.Agent{config.Codex, config.Claude}, Destinations: []config.Destination{d}}
+	ctx := t.Context()
+	if err := Import(ctx, cfg, d.Name, true, true, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(d.Path); !os.IsNotExist(err) {
+		t.Fatal("dry run touched database")
+	}
+	if err := Import(ctx, cfg, d.Name, false, true, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	db, err := store.Open(ctx, d.Type, d.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var n, other int
+	if err := db.QueryRowContext(ctx, "SELECT count(*),sum(agent!='claude') FROM history_observations").Scan(&n, &other); err != nil || n == 0 || other != 0 {
+		t.Fatal(n, other, err)
+	}
+}
+
+func TestSensitiveLabels(t *testing.T) {
+	for _, label := range []string{"api_key", "sk-example", "user@example.org", "/tmp/private", "a b", "github_pat_example"} {
+		if safeLabel(label) != "unclassified" {
+			t.Fatal("sensitive label allowed")
 		}
 	}
 }

@@ -33,8 +33,12 @@ var (
 	skillFile    = regexp.MustCompile("(?i)(?:^|/)skills/([a-z0-9_.:-]{1,80})/SKILL[.]md(?:$|[^a-z0-9_.])")
 )
 
+// Opt-in names are still private. Reject common credential formats even
+// when they fit the character set for an identifier.
+var credentialLabel = regexp.MustCompile("(?i)^(sk-|gh[pousr]_|github_pat_|xox[baprs]-|AKIA[A-Z0-9]{16}|eyJ[A-Za-z0-9_-]+[.])")
+
 func safeLabel(label string) string {
-	if !labelPattern.MatchString(label) || config.IsSecretKey(label) {
+	if !labelPattern.MatchString(label) || config.IsSecretKey(label) || credentialLabel.MatchString(label) {
 		return "unclassified"
 	}
 	return label
