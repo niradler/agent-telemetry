@@ -74,7 +74,8 @@
           "valueSize": 29
         },
         "reduceOptions": {
-          "values": false,
+          "fields": "/^total$/",
+          "values": true,
           "calcs": [
             "lastNotNull"
           ]
@@ -130,7 +131,8 @@
           "valueSize": 29
         },
         "reduceOptions": {
-          "values": false,
+          "fields": "/^total$/",
+          "values": true,
           "calcs": [
             "lastNotNull"
           ]
@@ -515,7 +517,7 @@
     {
       "id": 9,
       "title": "Working folders / Ranked by sessions",
-      "description": "First working directory basename per session. Equal basenames are grouped. Session hours sum event gaps up to five minutes and can overlap across sessions. These are not hours worked.",
+      "description": "First working directory basename per session. Equal basenames are grouped. Session hours sum event gaps up to five minutes and can overlap across sessions. These are not hours worked. Sessions imported without --details have no folder and are left out.",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -537,7 +539,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT if(folder='','Unknown',folder) AS Folder,count() AS Sessions,sum(users) AS Users,sum(calls) AS Tools,round(sum(active_seconds)/3600,1) AS `Session hours`,sum(generated) AS Output,sum(fresh) AS Uncached FROM (SELECT session_key,agent AS client, min(ts) AS started, max(ts) AS ended, sum(tools) AS calls,sum(prompts) AS users, sum(output_tokens) AS generated,sum(input_tokens) AS fresh,arraySort(groupArray(ts)) AS ticks,arraySum(arrayFilter(x->x<=300,arrayDifference(ticks))) AS active_seconds FROM agents.history_events FINAL WHERE if(agent='claude','claude_code',agent) IN (${source:singlequote}) AND $__timeFilter(toDateTime(ts)) GROUP BY session_key,agent) AS a LEFT JOIN (SELECT session_key,argMin(label,ts) AS folder FROM agents.observations WHERE kind='project' GROUP BY session_key) AS b USING (session_key) GROUP BY Folder ORDER BY Sessions DESC,Tools DESC LIMIT 50"
+          "rawSql": "SELECT folder AS Folder,count() AS Sessions,sum(users) AS Users,sum(calls) AS Tools,round(sum(active_seconds)/3600,1) AS `Session hours`,sum(generated) AS Output,sum(fresh) AS Uncached FROM (SELECT session_key,agent AS client, min(ts) AS started, max(ts) AS ended, sum(tools) AS calls,sum(prompts) AS users, sum(output_tokens) AS generated,sum(input_tokens) AS fresh,arraySort(groupArray(ts)) AS ticks,arraySum(arrayFilter(x->x<=300,arrayDifference(ticks))) AS active_seconds FROM agents.history_events FINAL WHERE if(agent='claude','claude_code',agent) IN (${source:singlequote}) AND $__timeFilter(toDateTime(ts)) GROUP BY session_key,agent) AS a INNER JOIN (SELECT session_key,argMin(label,ts) AS folder FROM agents.observations WHERE kind='project' GROUP BY session_key) AS b USING (session_key) WHERE folder!='' GROUP BY Folder ORDER BY Sessions DESC,Tools DESC LIMIT 50"
         }
       ],
       "options": {
