@@ -80,3 +80,18 @@ func TestExamplesValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestLoadRejectsBadPII(t *testing.T) {
+	for name, pii := range map[string]string{
+		"unknown built-in": `{"off":["phone"]}`,
+		"invalid regex":    `{"patterns":{"ticket":"("}}`,
+		"invalid name":     `{"patterns":{"bad name":"x"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := write(t, `{"version":1,"agents":["claude"],"pii":`+pii+`,"destinations":[{"name":"local","type":"sqlite","path":"events.sqlite"}]}`)
+			if _, err := Load(path); err == nil {
+				t.Fatal("accepted")
+			}
+		})
+	}
+}
