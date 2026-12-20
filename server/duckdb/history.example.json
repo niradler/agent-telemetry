@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "agents": ["claude", "codex", "opencode"],
+  "destinations": [
+    {"name": "analytics", "type": "duckdb", "path": "staging.duckdb"}
+  ]
+}

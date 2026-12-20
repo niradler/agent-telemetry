@@ -36,6 +36,9 @@ type Event struct {
 	Prompts int          `json:"prompts"`
 }
 type Scan struct {
+	extended  bool
+	details   []observation
+	toolIndex map[string]int
 	Rows      []Event
 	Malformed int
 	usage     map[string]bool
@@ -55,18 +58,21 @@ type usageFields struct {
 	Created uint64 `json:"cache_creation_input_tokens"`
 }
 type lineFields struct {
+	Cwd, Subtype                                        string
 	Type, Timestamp, SessionID, RequestID, PromptSource string
 	IsSidechain                                         bool
 	Message                                             json.RawMessage
 	Payload                                             json.RawMessage
 }
 type messageFields struct {
-	ID, Role, Type string
-	SessionID      string `json:"session_id"`
-	ResponseID     string `json:"response_id"`
-	Content        json.RawMessage
-	Usage          *usageFields
-	Item           json.RawMessage
+	Cwd, Name              string
+	Arguments, Input, Info json.RawMessage
+	ID, Role, Type         string
+	SessionID              string `json:"session_id"`
+	ResponseID             string `json:"response_id"`
+	Content                json.RawMessage
+	Usage                  *usageFields
+	Item                   json.RawMessage
 }
 
 func (s *Scan) parse(file string, agent config.Agent) error {
@@ -82,6 +88,11 @@ func (s *Scan) parse(file string, agent config.Agent) error {
 	scanner := bufio.NewScanner(io.LimitReader(f, info.Size()))
 	scanner.Buffer(make([]byte, 64<<10), 64<<20)
 	start := len(s.Rows)
+	detailStart := len(s.details)
+	project := ""
+	if s.extended {
+		s.toolIndex = map[string]int{}
+	}
 	sid := ""
 	var first, last int64
 	base := filepath.Base(file)
@@ -116,6 +127,12 @@ func (s *Scan) parse(file string, agent config.Agent) error {
 		} else if r.Prompts > 0 {
 			r.Kind = "user"
 		}
+		if s.extended {
+			s.detailLine(r, d, m)
+			if project == "" {
+				project = projectName(agent, d, m)
+			}
+		}
 		s.Rows = append(s.Rows, r)
 	}
 	if err := scanner.Err(); err != nil {
@@ -128,6 +145,7 @@ func (s *Scan) parse(file string, agent config.Agent) error {
 		first = info.ModTime().Unix()
 	}
 	key := opaque(string(agent), sid)
+	s.finishDetails(agent, key, project, first, detailStart)
 	for i := start; i < len(s.Rows); i++ {
 		s.Rows[i].Session = key
 		if s.Rows[i].TS == 0 {
@@ -263,16 +281,20 @@ func (s *Scan) openCode(ctx context.Context, path string) error {
 }
 
 func (s *Scan) openCodeSessions(ctx context.Context, tx *sql.Tx, table string, seen map[string]bool) (map[string]bool, error) {
-	rows, err := tx.QueryContext(ctx, "SELECT id,time_created,coalesce(tokens_input,0),coalesce(tokens_output,0),coalesce(tokens_cache_read,0),coalesce(tokens_cache_write,0) FROM "+table)
+	directory := "''"
+	if s.extended && hasColumn(ctx, tx, table, "directory") {
+		directory = "coalesce(directory,'')"
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT id,time_created,coalesce(tokens_input,0),coalesce(tokens_output,0),coalesce(tokens_cache_read,0),coalesce(tokens_cache_write,0),"+directory+" FROM "+table)
 	if err != nil {
 		return nil, fmt.Errorf("read OpenCode sessions: %w", err)
 	}
 	defer rows.Close()
 	active := map[string]bool{}
 	for rows.Next() {
-		var id string
+		var id, dir string
 		r := Event{Agent: config.OpenCode, Kind: "session"}
-		if err := rows.Scan(&id, &r.TS, &r.Input, &r.Output, &r.Cached, &r.Written); err != nil {
+		if err := rows.Scan(&id, &r.TS, &r.Input, &r.Output, &r.Cached, &r.Written, &dir); err != nil {
 			return nil, fmt.Errorf("read OpenCode session: %w", err)
 		}
 		if seen[id] {
@@ -283,15 +305,32 @@ func (s *Scan) openCodeSessions(ctx context.Context, tx *sql.Tx, table string, s
 		r.TS /= 1000
 		r.Session = opaque("opencode", id)
 		r.ID = opaque(id, "session")
+		if name := folder(dir); name != "" {
+			s.observe(r, "project", name)
+		}
 		s.Rows = append(s.Rows, r)
 	}
 	return active, rows.Err()
 }
 
+func hasColumn(ctx context.Context, tx *sql.Tx, table, column string) bool {
+	var count int
+	return tx.QueryRowContext(ctx, "SELECT count(*) FROM pragma_table_info(?) WHERE name=?", table, column).Scan(&count) == nil && count > 0
+}
+
 func (s *Scan) openCodeMessages(ctx context.Context, tx *sql.Tx, table string, active map[string]bool) error {
-	query := "SELECT session_id,id,time_created,type FROM session_message UNION ALL SELECT session_id,message_id||':'||ordinal,time_created,'tool' FROM session_part WHERE type='tool'"
+	msg, part := "NULL", "NULL"
+	if s.extended {
+		if table == "session" || hasColumn(ctx, tx, "session_message", "data") {
+			msg = "data"
+		}
+		if table == "session" || hasColumn(ctx, tx, "session_part", "data") {
+			part = "data"
+		}
+	}
+	query := "SELECT session_id,id,time_created,type," + msg + " FROM session_message UNION ALL SELECT session_id,message_id||':'||ordinal,time_created,'tool'," + part + " FROM session_part WHERE type='tool'"
 	if table == "session" {
-		query = "SELECT session_id,id,time_created,json_extract(data,'$.role') FROM message UNION ALL SELECT session_id,id,time_created,'tool' FROM part WHERE json_extract(data,'$.type')='tool'"
+		query = "SELECT session_id,id,time_created,json_extract(data,'$.role')," + msg + " FROM message UNION ALL SELECT session_id,id,time_created,'tool'," + part + " FROM part WHERE json_extract(data,'$.type')='tool'"
 	}
 	rows, err := tx.QueryContext(ctx, query)
 	if err != nil {
@@ -300,8 +339,9 @@ func (s *Scan) openCodeMessages(ctx context.Context, tx *sql.Tx, table string, a
 	defer rows.Close()
 	for rows.Next() {
 		var sid, id, kind string
+		var data []byte
 		r := Event{Agent: config.OpenCode, Kind: "other"}
-		if err := rows.Scan(&sid, &id, &r.TS, &kind); err != nil {
+		if err := rows.Scan(&sid, &id, &r.TS, &kind, &data); err != nil {
 			return fmt.Errorf("read OpenCode message: %w", err)
 		}
 		if !active[sid] {
@@ -310,6 +350,11 @@ func (s *Scan) openCodeMessages(ctx context.Context, tx *sql.Tx, table string, a
 		r.Session = opaque("opencode", sid)
 		r.ID = opaque(id)
 		r.TS /= 1000
+		if len(data) > 0 {
+			if err := s.openCodeDetail(r, kind, data); err != nil {
+				return err
+			}
+		}
 		switch kind {
 		case "tool":
 			r.Tools = 1
@@ -324,7 +369,11 @@ func (s *Scan) openCodeMessages(ctx context.Context, tx *sql.Tx, table string, a
 }
 
 func Collect(ctx context.Context, agents []config.Agent) (Scan, error) {
-	s := Scan{usage: map[string]bool{}}
+	return collect(ctx, agents, false)
+}
+
+func collect(ctx context.Context, agents []config.Agent, details bool) (Scan, error) {
+	s := Scan{extended: details, usage: map[string]bool{}}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return s, fmt.Errorf("find home folder: %w", err)
@@ -366,5 +415,30 @@ func Collect(ctx context.Context, agents []config.Agent) (Scan, error) {
 			}
 		}
 	}
+	if details {
+		s.skillSizes(home)
+	}
 	return s, nil
+}
+
+func projectName(agent config.Agent, d lineFields, m messageFields) string {
+	if agent == config.Claude {
+		return folder(d.Cwd)
+	}
+	if d.Type == "session_meta" || d.Type == "turn_context" {
+		return folder(m.Cwd)
+	}
+	return ""
+}
+
+func (s *Scan) finishDetails(agent config.Agent, key, project string, first int64, detailStart int) {
+	if project != "" {
+		s.observe(Event{Agent: agent, ID: opaque(key, "project"), TS: first}, "project", project)
+	}
+	for i := detailStart; i < len(s.details); i++ {
+		s.details[i].Session = key
+		if s.details[i].TS == 0 {
+			s.details[i].TS = first
+		}
+	}
 }

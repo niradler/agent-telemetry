@@ -1,6 +1,6 @@
 {
   "uid": "agent-history",
-  "title": "Coding agents · Session history",
+  "title": "Coding agents \u00b7 Session history",
   "schemaVersion": 40,
   "version": 1,
   "time": {
@@ -161,7 +161,7 @@
     },
     {
       "id": 4,
-      "title": "Cache reads · tokens",
+      "title": "Cache reads \u00b7 tokens",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -327,7 +327,7 @@
     },
     {
       "id": 7,
-      "title": "Activity by agent · session counts include subagents",
+      "title": "Activity by agent \u00b7 session counts include subagents",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -366,7 +366,7 @@
     },
     {
       "id": 8,
-      "title": "Monthly activity · UTC",
+      "title": "Monthly activity \u00b7 UTC",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -402,6 +402,29 @@
         },
         "overrides": []
       }
+    }
+  ],
+  "links": [
+    {
+      "keepTime": true,
+      "url": "/d/agent-patterns/work-patterns",
+      "title": "Work patterns",
+      "type": "link",
+      "includeVars": true
+    },
+    {
+      "keepTime": true,
+      "url": "/d/agents/coding-agents",
+      "title": "Cache & usage",
+      "type": "link",
+      "includeVars": true
+    },
+    {
+      "keepTime": true,
+      "url": "/d/agent-operations/agent-operations",
+      "title": "MCP, skills & context",
+      "type": "link",
+      "includeVars": true
     }
   ]
 }

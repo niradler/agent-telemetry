@@ -1,0 +1,30 @@
+services:
+  grafana:
+    image: grafana/grafana:12.3.11-ubuntu
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
+    secrets:
+      - grafana_admin
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      GF_PLUGINS_ALLOW_LOADING_UNSIGNED_PLUGINS: motherduck-duckdb-datasource
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /dashboards/agents.json
+    volumes:
+      - grafana:/var/lib/grafana
+      - ./plugin/motherduck-duckdb-datasource:/var/lib/grafana/plugins/motherduck-duckdb-datasource:ro
+      - ./provisioning/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - ./provisioning/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./dashboards:/dashboards:ro
+      - ./data:/history:ro
+secrets:
+  grafana_admin:
+    file: ./admin.secret
+volumes:
+  grafana:

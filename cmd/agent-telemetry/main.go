@@ -36,7 +36,7 @@ Commands:
   serve                    run the gateway in the foreground
   status                   print queue and delivery counters as JSON
   report                   print local history and live batch summaries
-  history --to a,b         import existing sessions into named databases
+  history --to a,b [--details]  import existing sessions into named databases
   install | uninstall      start the gateway at login, or stop doing so
   opencode [-- args...]    run OpenCode with telemetry routed to the gateway
   version                  print the version
@@ -51,7 +51,7 @@ func main() {
 
 type options struct {
 	path, dir, targets string
-	dry                bool
+	dry, details       bool
 	args               []string
 	stdin              io.Reader
 	stdout             io.Writer
@@ -62,11 +62,15 @@ func parse(command string, args []string, stdin io.Reader, stdout io.Writer) (op
 	flags.SetOutput(stdout)
 	file := flags.String("config", "agent-telemetry.json", "JSON configuration file")
 	targets := flags.String("to", "", "comma-separated database names for history")
+	details := flags.Bool("details", false, "include project, tool, MCP and skill labels in history")
 	dry := flags.Bool("dry-run", false, "preview changes without writing")
 	flags.Bool("non-interactive", false, "accepted for scripts; apply never prompts")
 	flags.Bool("json", false, "accepted for scripts; status always prints JSON")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
+	}
+	if *details && command != "history" {
+		return options{}, errors.New("--details works only with history")
 	}
 	if *dry && command != "apply" && command != "restore" && command != "history" {
 		return options{}, errors.New("--dry-run works with apply, restore and history")
@@ -78,7 +82,7 @@ func parse(command string, args []string, stdin io.Reader, stdout io.Writer) (op
 	if err != nil {
 		return options{}, fmt.Errorf("resolve config path: %w", err)
 	}
-	return options{path: path, dir: state.Dir(path), targets: *targets, dry: *dry, args: flags.Args(), stdin: stdin, stdout: stdout}, nil
+	return options{path: path, dir: state.Dir(path), targets: *targets, dry: *dry, details: *details, args: flags.Args(), stdin: stdin, stdout: stdout}, nil
 }
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
@@ -124,7 +128,7 @@ func dispatch(ctx context.Context, command string, cfg config.Config, opts optio
 	case "serve":
 		return locked(opts.dir, func() error { return gateway.Serve(cfg, opts.dir) })
 	case "history":
-		importHistory := func() error { return history.Run(ctx, cfg, opts.targets, opts.dry, opts.stdout) }
+		importHistory := func() error { return history.Import(ctx, cfg, opts.targets, opts.dry, opts.details, opts.stdout) }
 		if opts.dry {
 			return importHistory()
 		}

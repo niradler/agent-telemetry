@@ -179,3 +179,48 @@ CREATE TABLE IF NOT EXISTS agents.history_events
 )
 ENGINE = ReplacingMergeTree(imported_at)
 ORDER BY (agent, session_key, event_id);
+
+-- Make deployments with either importer usable from the same dashboard.
+-- A transcript has richer dimensions, so it wins for overlapping sessions.
+CREATE OR REPLACE VIEW agents.dashboard_activity AS
+WITH transcript_keys AS
+(
+    SELECT DISTINCT lower(hex(substring(SHA256(concat(if(source='claude_code','claude',source),char(0),session_id)),1,16))) AS k
+    FROM agents.transcript_events
+)
+SELECT if(agent='claude','claude_code',agent) AS source, 'Imported history' AS host,
+       session_key, toDateTime64(ts,3,'UTC') AS ts, input_tokens, output_tokens,
+       cache_read, cache_write, tools, prompts
+FROM agents.history_events FINAL
+WHERE session_key NOT IN (SELECT k FROM transcript_keys)
+UNION ALL
+SELECT source, if(host='', 'Unspecified',host) AS host,
+       lower(hex(substring(SHA256(concat(if(source='claude_code','claude',source),char(0),session_id)),1,16))) AS session_key,
+       ts, input_tokens, output_tokens, cache_read_tokens AS cache_read, cache_write_tokens AS cache_write,
+       toUInt64(subtype='tool_call') AS tools,
+       toUInt64(is_sidechain=0 AND text!='' AND subtype!='tool_result' AND
+          ((source='claude_code' AND type='user' AND role='user' AND NOT startsWith(text,'<')
+            AND JSONExtractString(raw,'promptSource')!='system')
+          OR (source='codex' AND type='event_msg' AND subtype='item_completed'
+            AND JSONExtractString(raw,'payload','item','type')='UserMessage'))) AS prompts
+FROM agents.transcript_events FINAL;
+
+-- Optional structured observations from history --details. No arguments or result bodies.
+CREATE TABLE IF NOT EXISTS agents.history_observations
+(
+    agent LowCardinality(String), session_key String, event_id String,
+    ordinal UInt32, ts Int64, kind LowCardinality(String), label LowCardinality(String),
+    request_input UInt64, context_limit UInt64, server LowCardinality(String),
+    method LowCardinality(String), status LowCardinality(String), duration_ms UInt64,
+    imported_at DateTime64(3) DEFAULT now64(3)
+)
+ENGINE = ReplacingMergeTree(imported_at)
+ORDER BY (agent, session_key, event_id, ordinal);
+
+ALTER TABLE agents.history_observations ADD COLUMN IF NOT EXISTS skill_bytes UInt64 DEFAULT 0;
+
+CREATE OR REPLACE VIEW agents.observations AS
+SELECT if(agent='claude','claude_code',agent) AS source, 'Imported history' AS host,
+       session_key, event_id, ordinal, toDateTime(ts,'UTC') AS ts, kind, label,
+       request_input, context_limit, server, method, status, duration_ms, skill_bytes
+FROM agents.history_observations FINAL;

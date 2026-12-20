@@ -1,5 +1,6 @@
 .env
 server/.env
+admin.secret
 *.bak
 __pycache__/
 certs/
