@@ -4,8 +4,10 @@ services:
     restart: unless-stopped
     ports:
       - "127.0.0.1:${GRAFANA_PORT:-3001}:3000"
+    secrets:
+      - grafana_admin
     environment:
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set a local admin password}
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin
       GF_AUTH_ANONYMOUS_ENABLED: "false"
       GF_USERS_ALLOW_SIGN_UP: "false"
       GF_ANALYTICS_REPORTING_ENABLED: "false"
@@ -21,5 +23,8 @@ services:
       - ./provisioning/datasources:/etc/grafana/provisioning/datasources:ro
       - ./dashboards:/dashboards:ro
       - ./data:/history:ro
+secrets:
+  grafana_admin:
+    file: ./admin.secret
 volumes:
   grafana:

@@ -35,7 +35,7 @@ Expand-Archive plugin.zip plugin
 .\refresh.ps1
 ```
 
-Create `.env` here with `GRAFANA_ADMIN_PASSWORD` set to a unique random password from a password manager. Keep the file private. Set `GRAFANA_PORT` if 3001 is occupied. Start Grafana with `docker compose -p agent-history up -d`. Sign in as admin at [Coding agents](http://127.0.0.1:3001/d/agents/coding-agents?from=now-2y&to=now). Compare the sessions to `last-refresh.log` over a range covering the imported history. Use the top links for operations, work patterns and session history. Pick a time zone on Work patterns.
+Create `admin.secret` here with only a unique random password from a password manager, stored as plain UTF-8 without a BOM. Keep the file private. Set `GRAFANA_PORT` in `.env` if 3001 is occupied. Start Grafana with `docker compose -p agent-history up -d`. Sign in as admin at [Coding agents](http://127.0.0.1:3001/d/agents/coding-agents?from=now-2y&to=now). Compare the sessions to `last-refresh.log` over a range covering the imported history. Use the top links for operations, work patterns and session history. Pick a time zone on Work patterns.
 
 ## Refresh and recovery
 
