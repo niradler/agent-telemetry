@@ -56,6 +56,9 @@ proxy listening, Claude Code's non-Anthropic traffic fails.
 
 ## Known issues
 
+- 2026-12-20, macOS 15, agent-telemetry v0.1.0: copying a new gateway binary over the installed one with `cp` makes
+  macOS kill it on every start (exit 137, SIGKILL) because the code-signature cache still points at the old file.
+  Copy it next to the target and `mv -f` it into place, then `launchctl kickstart -k gui/$(id -u)/agent-telemetry-gateway`.
 - 2026-12-19, macOS 15: launchd jobs cannot read files under `~/Documents`; a tee proxy whose addon lived in a repo
   clone there hung every proxied connection, and the importer never exited. Setup now runs copies from
   `~/.config/agent-telemetry/bin`.

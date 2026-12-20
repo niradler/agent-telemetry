@@ -34,3 +34,10 @@ Same as [macOS](macos.md#checks), with logs from `journalctl --user` or `docker 
   recreated with the relay as its target, and a live Codex prompt arriving with `host.name = box`. Disk queue check:
   data sent to a relay whose upstream was down survived a relay shutdown and arrived after restart, with `host.name`
   added by the relay.
+- 2026-12-20, Ubuntu 24.04 (server host), agent-telemetry v0.1.0 release binary (linux-amd64), Claude Code 2.1, Codex
+  0.177: replaced the direct-to-relay setup with the gateway. `setup --gateway`, then gateway `apply` and `install`
+  (systemd user unit `agent-telemetry-gateway.service`) with routes `local` (SQLite) and `box` (OTLP to the relay on
+  127.0.0.1:14319). A Codex prompt delivered 950 batches (860 spans, 20 logs, 65 metric points with `host.name = box`),
+  Claude Code traces went through the gateway, and history import wrote 130,513 records with the service stopped.
+  Claude Code logs and metrics still arrive through the tee proxy because organization-managed settings pin their
+  endpoints.
