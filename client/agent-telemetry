@@ -38,6 +38,7 @@ CONF_DIR = HOME / ".config/agent-telemetry"
 CONFIG = CONF_DIR / "config.json"
 CERT_DIR = CONF_DIR / "certs"
 PROXY_ENV = CONF_DIR / "proxy.env"
+GATEWAY_CONFIG = CONF_DIR / "gateway/agent-telemetry.json"
 ENV_SH = CONF_DIR / "env.sh"
 IMPORTER = REPO / "import_transcripts.py"
 CLAUDE_SETTINGS = HOME / ".claude/settings.json"
@@ -307,6 +308,16 @@ def allow_hosts_regex(hosts):
     return "^(" + "|".join(re.escape(h) for h in hosts) + ")(:443)?$"
 
 
+def tee_env(cfg):
+    if not cfg.get("gateway"):
+        return {"TEE_TARGET": RELAY_URL}
+    port = json.loads(GATEWAY_CONFIG.read_text()).get("port", 14320) if GATEWAY_CONFIG.exists() else 14320
+    key_file = GATEWAY_CONFIG.parent / ".gateway/receiver.key"
+    if not key_file.exists():
+        raise SystemExit(f"Tee proxy in gateway mode needs {key_file}; start the gateway first (docs/gateway.md).")
+    return {"TEE_TARGET": f"http://127.0.0.1:{port}/claude", "TEE_KEY": key_file.read_text().strip()}
+
+
 def setup_proxy(cfg, dry):
     hosts = cfg["tee_hosts"]
     if dry:
@@ -315,7 +326,7 @@ def setup_proxy(cfg, dry):
     CERT_DIR.mkdir(parents=True, exist_ok=True)
     os.chmod(CERT_DIR, 0o700)
     PROXY_ENV.write_text(
-        f"TEE_TARGET={RELAY_URL}\n"
+        "".join(f"{k}={v}\n" for k, v in tee_env(cfg).items()) +
         f"TEE_ALLOW_HOSTS={allow_hosts_regex(hosts)}\nTEE_PORT={cfg['tee_port']}\n")
     os.chmod(PROXY_ENV, 0o600)
     # macOS: Docker Desktop host networking is unreliable, so run mitmdump natively (brew install mitmproxy).
@@ -350,7 +361,7 @@ def install_native_proxy(cfg):
     mitm = shutil.which("mitmdump")
     args = [mitm, "--listen-host", "127.0.0.1", "--listen-port", str(cfg["tee_port"]), "--set", f"confdir={CERT_DIR}",
             "--set", "flow_detail=0", "--allow-hosts", allow_hosts_regex(cfg["tee_hosts"]), "-s", str(launchd_copy(REPO / "proxy/tee_otlp.py") if IS_MAC else REPO / "proxy/tee_otlp.py")]
-    envs = {"TEE_TARGET": RELAY_URL}
+    envs = tee_env(cfg)
     if IS_MAC:
         plist = HOME / f"Library/LaunchAgents/{LAUNCHD_PROXY_LABEL}.plist"
         arr = "".join(f"<string>{a}</string>" for a in args)

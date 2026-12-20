@@ -73,5 +73,10 @@ proxy listening, Claude Code's non-Anthropic traffic fails.
   - `install` fails when the job is already loaded: `launchctl bootout gui/$(id -u)/agent-telemetry-gateway` first.
   - launchd cannot run a binary or read a config under `~/Documents`; use `~/.config/agent-telemetry`.
   - Organization-managed Claude Code settings that pin per-signal endpoints override the gateway for those signals.
+- 2026-12-20, macOS 15, agent-telemetry v0.2.0, Claude Code desktop: with organization-pinned endpoints, the tee copy went
+  through the relay straight to the server, unfiltered (prompts, `tool_parameters`, `user.email`). In gateway mode setup
+  now points the tee at the gateway's Claude receiver. Verified: after re-running `client/agent-telemetry setup`, Mac
+  events on the server carry no prompt, `tool_parameters` or `user.email`, and an MCP call arrives as
+  `mcp_server.name = ccd_turn`, `mcp_tool.name = update_plan` within a minute. The service name becomes `claude-code`.
   - `history` needs the gateway stopped: `launchctl bootout gui/$(id -u)/agent-telemetry-gateway`, then
     `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/agent-telemetry-gateway.plist`.

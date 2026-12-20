@@ -12,7 +12,9 @@ vendor). Managed settings override yours, so the agent reports a successful expo
 - Only the listed hosts are decrypted (`--allow-hosts`). Every other connection is a raw tunnel the proxy cannot read.
 - Each OTLP request is forwarded unchanged to its original destination; the upstream status is logged.
 - A copy of the body (content type only, never the original auth headers) is sent to the local relay, which queues it
-  and forwards it to your server.
+  and forwards it to your server. With `--gateway`, the copy goes to the gateway's Claude receiver instead
+  (`http://127.0.0.1:<port>/claude`, authenticated with its receiver key), so it passes the same filter as everything
+  else: no prompts, tool parameters or identity fields reach your server. Start the gateway before running setup.
 - Claude Code gets `HTTPS_PROXY`, a `NO_PROXY` list that keeps Anthropic API traffic and your server off the proxy, and
   `NODE_EXTRA_CA_CERTS` pointing at the proxy CA. The CA is trusted only by Claude Code, not system-wide.
 
