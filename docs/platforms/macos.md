@@ -54,6 +54,17 @@ and no proxy listening, Claude Code's non-Anthropic traffic fails.
 
 ## Known issues
 
+- 2026-12-20, macOS 27.3, agent-telemetry v0.3.0, Claude Code 2.1.353, Codex 0.179: replaced mitmproxy with the
+  gateway's `proxy` command (`client/agent-telemetry setup`, then gateway `apply` and `install`). A fresh
+  `claude -p` session sent its pinned logs and metrics through the proxy (upstream `200` in `.gateway/proxy.log`), and
+  the server received `user_prompt`, `api_request` and `claude_code.*` metrics with `host.name = mac` and no
+  `user.email` or prompt text. Caveats:
+  - Claude Code and Codex rewrite their own settings files (preferences, plugins), so `apply` and `restore` refuse with
+    "changed since the last apply" afterwards. Codex 0.179 also dropped the gateway's `# BEGIN agent-telemetry gateway`
+    markers and expanded `[otel]` into sub-tables, so `apply` refuses Codex until that block is removed by hand.
+  - Claude Code processes started before the switch still trust only the old CA; restart them, or their pinned
+    telemetry fails the TLS handshake (`client TLS handshake failed` in `.gateway/proxy.log`).
+
 - 2026-12-20, macOS 27.3, mitmproxy 12.3.1 (Homebrew cask): after the OS update and reboot, Gatekeeper blocked the
   quarantined `mitmproxy.app` until someone clicked Open, so port 3128 stayed down and Claude Code's non-Anthropic
   traffic failed. The gateway's built-in `proxy` command replaces mitmproxy; `client/agent-telemetry setup` removes the
