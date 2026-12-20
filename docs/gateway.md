@@ -111,7 +111,7 @@ Add a destination type to `internal/config` validation and the JSON Schema, impl
 | Check | Command | Where it ran |
 |---|---|---|
 | Unit and integration tests with the race detector | `make test` | macOS arm64, Linux amd64, Windows amd64 |
-| Lint and vulnerability scan | `make lint vuln` | macOS arm64, CI |
+| Lint, vulnerability scan, Python compile | `make ci` | macOS arm64, CI |
 | Live end-to-end against a real collector and ClickHouse | `make e2e` with the variables below | macOS arm64 against a remote stack over ssh, CI against the compose stack |
 | Three agents in foreground sessions | logs and spans from all three, native metrics from Claude Code and Codex, OpenCode `LLM.stream` timing | Windows amd64 |
 | History parity across SQLite, DuckDB and ClickHouse | `scripts/compare_history.py` from the database directory (Python 3.12, duckdb, `CLICKHOUSE_RO_PASSWORD`); `scripts/history_snapshot.py` counts distinct session IDs independently | Windows amd64 |
