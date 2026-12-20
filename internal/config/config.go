@@ -115,9 +115,9 @@ type PII struct {
 
 var BuiltinPII = map[string]string{
 	"email": `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`,
-	"ip":    `\b(?:\d{1,3}\.){3}\d{1,3}\b`,
-	"home":  `(?:/Users|/home)/[^/\s"']+`,
-	"token": `\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})`,
+	"ip":    `\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b|\b[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*::[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*\b`,
+	"home":  `(?:/Users|/home)/[^/\s"']+|[A-Za-z]:\\Users\\[^\\\s"']+`,
+	"token": `\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|github_pat_\w{20,}|sk_(?:live|test)_\w{16,}|glpat-[\w-]{20,}|AIza[\w-]{35}|npm_\w{36}|Bearer\s+\S{16,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})|-----BEGIN [A-Z ]*PRIVATE KEY-----`,
 }
 
 type Scrubber struct {
@@ -128,7 +128,11 @@ type Scrubber struct {
 var scrubbers sync.Map
 
 func (p PII) Scrubbers() ([]Scrubber, error) {
-	key := fmt.Sprint(p.Off, p.Patterns)
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	key := string(raw)
 	if v, ok := scrubbers.Load(key); ok {
 		if s, ok := v.([]Scrubber); ok {
 			return s, nil
@@ -146,6 +150,9 @@ func (p PII) Scrubbers() ([]Scrubber, error) {
 		re, err := regexp.Compile(all[name])
 		if err != nil {
 			return nil, fmt.Errorf("pii pattern %q: %w", name, err)
+		}
+		if re.MatchString("") {
+			return nil, fmt.Errorf("pii pattern %q matches empty text", name)
 		}
 		out = append(out, Scrubber{Name: name, Re: re})
 	}

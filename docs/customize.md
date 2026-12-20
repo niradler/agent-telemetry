@@ -8,11 +8,12 @@ The gateway forwards the agents' own OpenTelemetry: the same event names and att
 |---|---|
 | Log bodies, span events, links, exemplars, status messages, incoming resource and scope metadata | Dropped |
 | Scalar attributes (string, int, double, bool) up to 256 characters | Kept |
-| Attributes whose name ends in `prompt`, `messages`, `instructions`, `input`, `output`, `response`, `result`, `args`, `arguments`, `parameters`, `text`, `content`, `command`, `body`, `message` or `error` | Dropped |
-| `user.email`, `user.id`, `user.account_id`, `user.account_uuid`, `organization.id` | Dropped |
+| Attributes whose last name segment (after `.` or `_`, ignoring a trailing index like `.0`) is a content word: `prompt`, `messages`, `instructions`, `input`, `output`, `response`, `result`, `args`, `arguments`, `parameters`, `text`, `content`, `command`, `body`, `message`, `error`, `toolCalls`, `object`, `reasoning`, `value`, `values`, `context`, `preview`, `reason`, `origin`, `query`, `url`, `address`, `path`, `cwd`, `stdout`, `stderr`, `argv`, `stacktrace`, `email` | Dropped. Examples: `prompt_text`, `system_prompt_preview`, `ai.response.toolCalls`, `input.value`, `file_path`, `server.address` |
+| Identity: anything under `user.`, `enduser.` or `organization.`, and names ending in `account_id` or `account_uuid` | Dropped |
 | Names that look like credentials (`password`, `secret`, `token`, `api_key`, `authorization`, `cookie`, ...) | Always dropped, even when listed in `keep` |
 | `tool_parameters` | Dropped. `mcp_server_name`, `mcp_tool_name`, `skill_name` and `subagent_type` inside it are kept as `mcp_server.name`, `mcp_tool.name`, `skill.name` and `agent_type` |
-| Values that match a PII filter | Replaced with `[pii:<filter>]` |
+| Values that match a PII filter, and span names | Replaced with `[pii:<filter>]` |
+| `vcs.ref.head.name` (git branch) | Kept. Add it to `redact` if branch names can carry customer or ticket names |
 | `service.name`, `host.name` | Set by the gateway. `host.name` is `device` from the config, never the real hostname |
 
 The rule lives in [pipeline.go](../internal/pipeline/pipeline.go). The [live e2e test](../e2e/) fails if a log body or `user.email` reaches the server.
@@ -24,7 +25,7 @@ The rule lives in [pipeline.go](../internal/pipeline/pipeline.go). The [live e2e
 | `events` | top level, route | Forward only these event or span names. Omit for all |
 | `redact` | top level, route | Drop these attribute keys. Wins over everything else |
 | `keep` | top level | Bring back a key the default rule drops, for example `prompt` for a private archive. Credential-like names stay dropped |
-| `pii.off` | top level | Turn off built-in value filters: `email`, `ip`, `home` (`/Users/<name>`, `/home/<name>`), `token` (`sk-`, `ghp_`, `xoxb-`, `AKIA`, JWTs) |
+| `pii.off` | top level | Turn off built-in value filters: `email`, `ip` (IPv4 and IPv6), `home` (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`), `token` (`sk-`, `sk_live_`, `ghp_`, `github_pat_`, `glpat-`, `xoxb-`, `AKIA`, `AIza`, `npm_`, `Bearer ...`, JWTs, private key headers). A custom pattern that matches empty text is rejected |
 | `pii.patterns` | top level | Add named regular expressions ([RE2 syntax](https://github.com/google/re2/wiki/Syntax)). A match becomes `[pii:<name>]` |
 | `agents`, `signals` | route | Send a route only some agents or signals |
 | `attributes` | top level, route | Add your own `custom.*` labels |

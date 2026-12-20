@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
-	"strings"
 
 	"go.opentelemetry.io/collector/pdata/plog/plogotlp"
 	"go.opentelemetry.io/collector/pdata/pmetric/pmetricotlp"
@@ -50,9 +49,9 @@ func Decode(signal config.Signal, body []byte, isJSON bool) ([]byte, error) {
 	return req.MarshalJSON()
 }
 
-var sensitiveKeys = strings.Fields("user.email user.id user.account_id user.account_uuid organization.id")
+var identityName = regexp.MustCompile(`(?i)^(user|enduser|organization)\.|(^|[._])account_(id|uuid)$`)
 
-var sensitiveName = regexp.MustCompile(`(?i)(^|[._])(prompt|prompts|completion|messages|instructions|input|output|response|result|args|arguments|parameters|text|content|command|body|message|error)$`)
+var sensitiveName = regexp.MustCompile(`(?i)(^|[._])(prompt|prompts|completion|messages|instructions|input|output|response|result|args|arguments|parameters|text|content|command|body|message|error|toolcalls|tool_calls|object|reasoning|value|values|context|preview|reason|origin|query|url|url\.full|address|path|cwd|stdout|stderr|argv|stacktrace|email)(\.\d+)*$`)
 
 var droppedFields = []string{"body", "description", "message", "events", "links", "traceState", "schemaUrl", "exemplars", "metadata", "severityText", "entityRefs", "droppedAttributesCount"}
 
@@ -85,7 +84,7 @@ func (f filter) scrub(s string) string {
 }
 
 func sensitive(key string) bool {
-	return slices.Contains(sensitiveKeys, key) || sensitiveName.MatchString(key)
+	return identityName.MatchString(key) || sensitiveName.MatchString(key)
 }
 
 func (f filter) allowed(key string) bool {
@@ -95,6 +94,11 @@ func (f filter) allowed(key string) bool {
 func (f filter) clean(m object) {
 	for _, key := range droppedFields {
 		delete(m, key)
+	}
+	if _, span := m["spanId"]; span {
+		if name, ok := m["name"].(string); ok {
+			m["name"] = f.scrub(name)
+		}
 	}
 	for k, v := range m {
 		if k == "attributes" || k == "filteredAttributes" {
@@ -116,11 +120,15 @@ func (f filter) clean(m object) {
 
 func (f filter) attributes(in []any) []any {
 	out := []any{}
+	present := map[string]bool{}
+	for _, a := range in {
+		present[str(obj(a), "key")] = true
+	}
 	for _, a := range in {
 		key := str(obj(a), "key")
 		value := obj(obj(a)["value"])
-		if key == "tool_parameters" {
-			out = append(out, f.attributes(toolContext(str(value, "stringValue")))...)
+		if key == "tool_parameters" && !slices.Contains(f.redact, key) {
+			out = append(out, f.attributes(toolContext(str(value, "stringValue"), present))...)
 		}
 		if !f.allowed(key) || len(value) != 1 {
 			continue
@@ -137,17 +145,17 @@ func (f filter) attributes(in []any) []any {
 	return out
 }
 
-var toolContextKeys = map[string]string{"mcp_server_name": "mcp_server.name", "mcp_tool_name": "mcp_tool.name", "skill_name": "skill.name", "subagent_type": "agent_type"}
+var toolContextKeys = [][2]string{{"mcp_server_name", "mcp_server.name"}, {"mcp_tool_name", "mcp_tool.name"}, {"skill_name", "skill.name"}, {"subagent_type", "agent_type"}}
 
-func toolContext(raw string) []any {
+func toolContext(raw string, present map[string]bool) []any {
 	var params map[string]any
 	if json.Unmarshal([]byte(raw), &params) != nil {
 		return nil
 	}
 	out := []any{}
-	for from, to := range toolContextKeys {
-		if v, ok := params[from].(string); ok && v != "" {
-			out = append(out, attribute(to, v))
+	for _, pair := range toolContextKeys {
+		if v, ok := params[pair[0]].(string); ok && v != "" && !present[pair[1]] {
+			out = append(out, attribute(pair[1], v))
 		}
 	}
 	return out
