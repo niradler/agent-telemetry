@@ -90,8 +90,9 @@ Point a gateway route at the collector with `OTLP_TOKEN` from `server/.env` (see
 ## Contributing
 
 ```bash
-make check     # golangci-lint, go test -race, govulncheck
+make ci        # what CI runs: golangci-lint, go test -race, govulncheck, Python 3.9 compile
 make e2e       # live test against a running server, see docs/gateway.md#verification
+gh workflow run ci.yml --ref BRANCH   # GitHub Actions on Linux, macOS, Windows plus e2e; manual only
 ```
 
 Layout: `cmd/agent-telemetry` is the CLI; `internal/` holds `config`, `pipeline` (privacy filter), `gateway` (receiver and queue), `sink`, `history`, `agentconfig`, `service`, `report`, `store`, `state`; `e2e/` is the live test; `server/` is the Docker stack; `client/` is the Python CLI. Platform-specific behavior is documented in `docs/platforms/` under "Known issues", with the date and version it was seen on. Never commit secrets, hostnames or personal paths.
