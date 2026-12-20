@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "agents": [
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "device": "dev-workstation",
+  "destinations": [
+    {
+      "name": "local",
+      "type": "duckdb",
+      "path": "telemetry.duckdb",
+      "retentionDays": 3650
+    },
+    {
+      "name": "company",
+      "type": "clickhouse",
+      "endpoint": "https://clickhouse.example.com",
+      "user": "telemetry_ingest",
+      "passwordEnv": "CLICKHOUSE_INGEST_PASSWORD"
+    }
+  ]
+}

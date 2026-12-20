@@ -64,16 +64,14 @@ type Local struct {
 
 func (l *Local) Send(ctx context.Context, b Batch) error {
 	if now := time.Now(); now.Sub(l.lastSweep) >= time.Hour {
-		if _, err := l.DB.ExecContext(ctx, "DELETE FROM gateway_batches WHERE received < ?", now.Add(-l.retention).Unix()); err != nil {
-			return fmt.Errorf("sweep expired batches: %w", err)
+		if err := store.DeleteBefore(ctx, l.DB, now.Add(-l.retention).Unix()); err != nil {
+			return err
 		}
 		l.lastSweep = now
 	}
-	_, err := l.DB.ExecContext(ctx, "INSERT INTO gateway_batches VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO NOTHING", b.ID, b.Received, b.Agent, b.Signal, b.Records, b.Payload)
-	if err != nil {
-		return fmt.Errorf("store batch: %w", err)
-	}
-	return nil
+	return store.InsertBatch(ctx, l.DB, store.Batch{
+		ID: b.ID, Received: b.Received, Agent: b.Agent, Signal: b.Signal, Records: b.Records, Payload: b.Payload,
+	})
 }
 
 func (l *Local) Close() error { return l.DB.Close() }

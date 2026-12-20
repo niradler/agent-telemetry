@@ -286,6 +286,73 @@ func unpatchClaude(old, backup []byte, key string, p proxyEnv) ([]byte, error) {
 	return json.MarshalIndent(settings, "", "  ")
 }
 
+func openCodeServicePath(home string) string {
+	base := os.Getenv("XDG_CONFIG_HOME")
+	if base == "" {
+		base = filepath.Join(home, ".config")
+	}
+	return filepath.Join(base, "opencode", "service.json")
+}
+
+func openCodeSettings(data []byte) (map[string]json.RawMessage, map[string]json.RawMessage, error) {
+	settings := map[string]json.RawMessage{}
+	if len(data) > 0 {
+		if err := json.Unmarshal(data, &settings); err != nil || settings == nil {
+			return nil, nil, errors.New("invalid OpenCode service settings")
+		}
+	}
+	env := map[string]json.RawMessage{}
+	if raw, ok := settings["env"]; ok {
+		if err := json.Unmarshal(raw, &env); err != nil || env == nil {
+			return nil, nil, errors.New("invalid OpenCode service env")
+		}
+	}
+	return settings, env, nil
+}
+
+func openCodeOwned(env map[string]json.RawMessage, key string) bool {
+	return string(env["OTEL_EXPORTER_OTLP_HEADERS"]) == fmt.Sprintf("%q", "x-gateway-key="+key)
+}
+
+func patchOpenCode(old []byte, endpoint, key string) ([]byte, error) {
+	settings, env, err := openCodeSettings(old)
+	if err != nil {
+		return nil, err
+	}
+	if !openCodeOwned(env, key) {
+		for _, k := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS"} {
+			if _, ok := env[k]; ok {
+				return nil, fmt.Errorf("existing OpenCode %s, refusing to overwrite", k)
+			}
+		}
+	}
+	env["OTEL_EXPORTER_OTLP_ENDPOINT"], _ = json.Marshal(endpoint)
+	env["OTEL_EXPORTER_OTLP_HEADERS"], _ = json.Marshal("x-gateway-key=" + key)
+	settings["env"], _ = json.Marshal(env)
+	return json.MarshalIndent(settings, "", "  ")
+}
+
+func unpatchOpenCode(old []byte, key string) ([]byte, error) {
+	if len(old) == 0 {
+		return old, nil
+	}
+	settings, env, err := openCodeSettings(old)
+	if err != nil {
+		return nil, err
+	}
+	if !openCodeOwned(env, key) {
+		return old, nil
+	}
+	delete(env, "OTEL_EXPORTER_OTLP_ENDPOINT")
+	delete(env, "OTEL_EXPORTER_OTLP_HEADERS")
+	if len(env) == 0 {
+		delete(settings, "env")
+	} else {
+		settings["env"], _ = json.Marshal(env)
+	}
+	return json.MarshalIndent(settings, "", "  ")
+}
+
 type edit struct {
 	path      string
 	old, next []byte
@@ -335,7 +402,25 @@ func Configure(cfg config.Config, dir string, mode Mode, w io.Writer) error {
 	var edits []edit
 	for _, agent := range cfg.Agents {
 		if agent == config.OpenCode {
-			fmt.Fprintln(w, "opencode uses the agent-telemetry opencode launcher, no shared service changes")
+			path := openCodeServicePath(home)
+			old, err := state.ReadOptional(path)
+			if err != nil {
+				return fmt.Errorf("%s: %w", agent, err)
+			}
+			endpoint := fmt.Sprintf("http://127.0.0.1:%d/%s", cfg.Port, config.OpenCode)
+			var next []byte
+			if mode.restore() {
+				next, err = unpatchOpenCode(old, key)
+			} else {
+				next, err = patchOpenCode(old, endpoint, key)
+			}
+			if err != nil {
+				return fmt.Errorf("%s: %w", agent, err)
+			}
+			if !bytes.Equal(next, old) {
+				edits = append(edits, edit{path, old, next})
+			}
+			fmt.Fprintln(w, agent, "checked")
 			continue
 		}
 		planned, err := plan(cfg, agent, home, key, mode, p)

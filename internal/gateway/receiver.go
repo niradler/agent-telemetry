@@ -28,21 +28,23 @@ func authorized(r *http.Request, key string) bool {
 func (g *Gateway) Handler(key string) http.Handler {
 	mux := http.NewServeMux()
 	slots := make(chan struct{}, maxActiveUploads)
-	mux.HandleFunc("GET /report", func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(r, key) {
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		var out strings.Builder
-		if err := report.Write(r.Context(), &out, g.cfg.Destinations, g.live()); err != nil {
-			slog.Warn("report failed", "error", err)
-			w.WriteHeader(http.StatusServiceUnavailable)
-			return
-		}
-		w.Header().Set("Content-Type", "text/plain")
-		w.Header().Set("Cache-Control", "no-store")
-		io.WriteString(w, out.String())
-	})
+	if needsReportServer(g.cfg) {
+		mux.HandleFunc("GET /report", func(w http.ResponseWriter, r *http.Request) {
+			if !authorized(r, key) {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			var out strings.Builder
+			if err := report.Write(r.Context(), &out, g.cfg.Destinations, g.live()); err != nil {
+				slog.Warn("report failed", "error", err)
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			w.Header().Set("Content-Type", "text/plain")
+			w.Header().Set("Cache-Control", "no-store")
+			io.WriteString(w, out.String())
+		})
+	}
 	for _, agent := range g.cfg.Agents {
 		for _, signal := range config.Signals {
 			mux.HandleFunc("POST /"+string(agent)+"/v1/"+string(signal), func(w http.ResponseWriter, r *http.Request) {

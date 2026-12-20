@@ -208,3 +208,57 @@ func TestApplyManagesProxySettings(t *testing.T) {
 		})
 	}
 }
+
+func TestApplyOpenCodeServiceEnv(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	path := filepath.Join(dir, "opencode", "service.json")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"password":"keep-me"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Port: config.DefaultPort, Agents: []config.Agent{config.OpenCode}}
+	for range 2 {
+		if err := Configure(cfg, dir, Apply, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	key, err := state.ExistingKey(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	var got struct {
+		Password string
+		Env      map[string]string
+	}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Password != "keep-me" || got.Env["OTEL_EXPORTER_OTLP_ENDPOINT"] != "http://127.0.0.1:14320/opencode" ||
+		got.Env["OTEL_EXPORTER_OTLP_HEADERS"] != "x-gateway-key="+key {
+		t.Fatal("unexpected OpenCode service settings")
+	}
+	if err := Configure(cfg, dir, Restore, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	data, _ = os.ReadFile(path)
+	got = struct {
+		Password string
+		Env      map[string]string
+	}{}
+	if err := json.Unmarshal(data, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Password != "keep-me" || len(got.Env) != 0 {
+		t.Fatal("OpenCode restore left managed env or lost settings")
+	}
+	if _, err := patchOpenCode([]byte(`{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:4318"}}`), "http://127.0.0.1:14320/opencode", "k"); err == nil {
+		t.Fatal("overwrote existing OpenCode endpoint")
+	}
+	if _, err := patchOpenCode([]byte(`{"env":{"OTEL_EXPORTER_OTLP_HEADERS":"authorization=Bearer x"}}`), "http://127.0.0.1:14320/opencode", "k"); err == nil {
+		t.Fatal("overwrote existing OpenCode headers")
+	}
+}

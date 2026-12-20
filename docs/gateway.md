@@ -2,6 +2,30 @@
 
 Run the gateway on the developer's machine. Use a private directory outside your checkout for the JSON file, receiver key, queue and databases. One directory represents one installation. Use local storage with user-only permissions and disk encryption. Windows files inherit the directory ACL. Local databases and queued data are plaintext.
 
+## Small local installation
+
+For concurrent SQL queries, build without DuckDB and copy [sqlite.json](../examples/sqlite.json) to a private directory as `agent-telemetry.json`. No compiler for C or C++ is needed. Use the .exe suffix on Windows.
+
+```sh
+go build -tags sqlite_only -trimpath -ldflags="-s -w" -o agent-telemetry ./cmd/agent-telemetry
+# From the private directory with the binary on PATH
+agent-telemetry validate
+agent-telemetry history --to local --dry-run
+agent-telemetry history --to local
+agent-telemetry apply
+agent-telemetry serve
+```
+
+Choose `--details` on the first import if you want tool, project, branch and skill labels. Restart existing agents and the OpenCode service to pick up settings. Open `telemetry.sqlite` read-only while the gateway writes. This example retains batches for 3650 days. The session tables are an import snapshot. Live signals arrive in `gateway_batches`, with log records in `gateway_logs` and separate views for metrics and traces.
+
+```sql
+SELECT agent, count(DISTINCT session_key) FROM history_events GROUP BY agent;
+SELECT agent, name, count(*) FROM gateway_logs GROUP BY agent, name;
+SELECT agent, signal, sum(records) FROM gateway_batches GROUP BY agent, signal;
+```
+
+Use `ts_ns` for event time and `received` for arrival time (Unix seconds). History has `event_source = 'history'`. Missing attributes are empty strings. Use `NULLIF(cost_usd, '')` before casting. OpenCode history contains session usage totals (`session_usage`), not individual API calls. Codex history separates command and MCP observations from tool invocations. Avoid adding imported session totals to the same historical log events.
+
 ## First run
 
 Build from the repository root with Go 1.27.5 or a newer patched toolchain, CGO enabled and a C/C++ compiler. DuckDB on Windows x64 requires UCRT MinGW-w64 on PATH. See [DuckDB compiler requirements](https://github.com/duckdb/duckdb-go#windows).
@@ -19,7 +43,7 @@ agent-telemetry apply --non-interactive
 agent-telemetry serve
 ```
 
-Start a fresh Claude Code or Codex session. Start OpenCode through `agent-telemetry opencode` from the config directory, or use `agent-telemetry opencode --config /path/to/agent-telemetry.json -- run "Hello"` from your project. The launcher uses a private standalone server and process environment. It leaves the shared OpenCode service and other sessions alone. Plain `opencode` does not opt in.
+Start a fresh Claude Code, Codex CLI or OpenCode session. `apply` configures the shared OpenCode service through `~/.config/opencode/service.json` (`env.OTEL_EXPORTER_OTLP_ENDPOINT` and `env.OTEL_EXPORTER_OTLP_HEADERS`), so plain `opencode` sends telemetry after a service restart. `agent-telemetry opencode` remains available when you need an isolated standalone server and process environment without changing the shared service.
 
 Run `agent-telemetry status --json` for queue bytes, pending batches, failed attempts, delivered records and last success. These are persisted counters, not a process liveness check. Run `agent-telemetry report` for local history, including model span summaries when connected. Allow time for agent flushing. A metric record is one metric descriptor and can contain multiple samples.
 
@@ -29,10 +53,11 @@ Run `agent-telemetry status --json` for queue bytes, pending batches, failed att
 
 | Route type | Receives |
 |---|---|
-| otlp | The agents' own OTel events (`user_prompt`, `api_request`, `tool_result`, `skill_activated`, `compaction`, Codex `codex.*`), filtered like live data, for sessions that ended before live export started. They land in `otel.*` next to live data and carry `telemetry.source = history` |
-| sqlite, duckdb, clickhouse | Session tables (`history_events`, and with `--details` `history_observations`) for data OTel does not carry: folders, shell command classes, skill file references |
+| otlp | The agents' own OTel events (`user_prompt`, `api_request`, `tool_result`, `skill_activated`, `compaction`, Codex `codex.*`, OpenCode events), filtered like live data, for sessions that ended before live export started. They land in `otel.*` next to live data and carry `telemetry.source = history` |
+| sqlite, duckdb | The same OTel log events in `gateway_batches` next to live imports, read through `gateway_logs`, plus session tables (`history_events`, and with `--details` `history_observations`) |
+| clickhouse | Session tables (`history_events`, and with `--details` `history_observations`) for data OTel does not carry: folders, shell command classes, skill file references |
 
-The gateway records when it first received live data from each agent in `.gateway/live-since.json`. OTel backfill skips any session that ended at or after that time, so no session is counted twice. A gateway installed before this file existed has no record: pass the first live time yourself, for example `--before 2026-12-19T10:20:55Z`, found with `SELECT min(Timestamp) FROM otel.otel_logs WHERE ResourceAttributes['host.name'] = '<device>'`. Sessions already sent are listed in `.gateway/history-sent.json` and are not sent again. OpenCode history has no OTel mapping and goes to the session tables only.
+The gateway records when it first received live data from each agent in `.gateway/live-since.json`. OTel backfill skips any session that ended at or after that time, so no session is counted twice. A gateway installed before this file existed has no record: pass the first live time yourself, for example `--before 2026-12-19T10:20:55Z`, found with `SELECT min(Timestamp) FROM otel.otel_logs WHERE ResourceAttributes['host.name'] = '<device>'`. Sessions already sent are listed in `.gateway/history-sent.json` and are not sent again. OpenCode history uses the same OTel mapping as live data.
 
 ```sh
 agent-telemetry history --to server --dry-run
@@ -97,6 +122,18 @@ Local types are sqlite and duckdb with path and retentionDays (30 by default, sw
 
 Direct clickhouse uses HTTP endpoint, user and passwordEnv. It writes sanitized batches to agents.gateway_batches with a 30-day TTL. Apply server migrations first. Use the Collector route for the standard otel tables and Grafana panels. Direct storage is optional. Selecting both intentionally stores two representations.
 
+### Local DuckDB and company ClickHouse
+
+Use a local DuckDB route for analytics and a direct ClickHouse route for company reporting at the same time. See [company.json](../examples/company.json).
+
+Live telemetry is queued per route and filtered independently. A ClickHouse outage or rejected credential leaves the ClickHouse queue pending while DuckDB continues ingesting until the shared queue fills. Import existing sessions into both with:
+
+```sh
+agent-telemetry history --to local,company
+```
+
+Local backfill writes OTel-shaped events and session tables. Add `--details` to include labels and observations on both routes. ClickHouse gets live `agents.gateway_batches` and historical session tables. Use a Collector route for upstream `otel.*` tables. Make sure the service account has the configured password environment variable.
+
 ## Privacy and failure behavior
 
 The Go client accepts authenticated loopback OTLP/HTTP JSON and protobuf including gzip. The receiver key is stored in .gateway and managed agent config. Do not share those files. Limit access to the current user. A local unattended service should run with a private home. Do not expose the port remotely.
@@ -109,7 +146,7 @@ The budget counts payload plus an allowance per delivery. SQLite files, WAL and 
 
 ## Local SQL
 
-SQLite in WAL mode supports live readers. DuckDB allows one writer process. Use the built-in report while running, then stop the gateway before opening DuckDB externally. Both engines expose the same views.
+SQLite in WAL mode supports live readers. Without DuckDB the gateway only serves OTLP ingest routes and the CLI reads SQLite directly. DuckDB allows one writer process. Use the built-in report while running, then stop the gateway before opening DuckDB externally. Both engines expose the same views.
 
 ```sql
 SELECT agent, name, count(*) AS points, max(sample) AS peak
@@ -122,11 +159,11 @@ SELECT agent, name, count(*) AS events
 FROM gateway_events GROUP BY agent, name;
 ```
 
-gateway_spans contains all spans. gateway_inference selects Claude model requests and OpenCode LLM.stream spans. These are derived counts and durations. OpenCode exports logs and traces, with no native metrics observed. Codex request events appear in gateway_events. Histogram details and original sanitized envelopes remain available via details and gateway_batches.payload. Respect metric temporality before adding counter values.
+gateway_spans contains all spans. gateway_inference selects Claude model requests and OpenCode LLM.stream spans. These are derived counts and durations. OpenCode exports logs and traces, with no native metrics observed. Codex request events appear in gateway_events. Log records are flattened at write time into `gateway_logs` for fast aggregation; `gateway_events` reads from it. Histogram details and original sanitized envelopes remain available via details and gateway_batches.payload. Respect metric temporality before adding counter values.
 
 ## Lifecycle
 
-`install` registers per-user startup using a Windows logon task, Linux systemd user service, or macOS LaunchAgent, for the gateway and, when `proxy` is configured, for `agent-telemetry proxy`. Test foreground operation first. Login services may lack environment variables available in a terminal. `uninstall` disables startup and removes the systemd unit or LaunchAgent file (Windows keeps the disabled task). Databases are not erased. Stop running processes before changing configuration. `apply` owns only what it writes: the Claude Code env keys carrying its receiver key, and the Codex `[otel]` table whose `x-gateway-key` is its receiver key, in any layout Codex rewrites it to. Everything else in those files, including changes the agents make themselves, is kept. `restore` (with the original agents selected) removes what `apply` owns: Claude Code keys go back to their values in the adjacent `.gateway.bak` (written once, before the first apply), or are deleted if that file did not have them. Writes are atomic per file, not across files.
+`install` registers startup using a Windows user logon task, Linux systemd user service, or macOS LaunchAgent, for the gateway and, when `proxy` is configured, for `agent-telemetry proxy`. Test foreground operation first. Services may lack environment variables available in a terminal. `uninstall` disables startup and removes the systemd unit or LaunchAgent file (Windows keeps the disabled task). Databases are not erased. Stop running processes before changing configuration. `apply` owns only what it writes: the Claude Code env keys carrying its receiver key, the Codex `[otel]` table whose `x-gateway-key` is its receiver key in any layout Codex rewrites it to, and the OpenCode service.json `env.OTEL_EXPORTER_OTLP_ENDPOINT` and `env.OTEL_EXPORTER_OTLP_HEADERS` pair when the headers carry its receiver key. Everything else in those files, including changes the agents make themselves, is kept. `restore` (with the original agents selected) removes what `apply` owns: Claude Code keys go back to their values in the adjacent `.gateway.bak` (written once, before the first apply), or are deleted if that file did not have them; owned OpenCode env keys are removed. Writes are atomic per file, not across files.
 
 The gateway refuses unmanaged Codex OTEL blocks or conflicting Claude endpoints/headers. Keep existing managed policy intact. The [legacy client](client.md) remains available for SSH tunnels and transcript imports. Do not run two configurators against the same agent.
 

@@ -59,13 +59,13 @@ func TestExportOTelBackfillsBeforeLiveStart(t *testing.T) {
 		t.Fatal(err)
 	}
 	all := strings.Join(events, "\n")
-	for _, want := range []string{`"user_prompt"`, `"api_request"`, `"skill_activated"`, `"mcp_server.name"`, `"tracker"`, `"mcp_tool.name"`, `"telemetry.source"`} {
+	for _, want := range []string{`"user_prompt"`, `"api_request"`, `"skill_activated"`, `"mcp_server.name"`, `"tracker"`, `"mcp_tool.name"`, `"telemetry.source"`, `"project.name"`, `"secret-folder"`} {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %s in %s", want, all)
 		}
 	}
-	if strings.Contains(all, `"new"`) || strings.Contains(all, "secret-folder") {
-		t.Errorf("exported a live-era session or a session-only label: %s", all)
+	if strings.Contains(all, `"new"`) {
+		t.Errorf("exported a live-era session: %s", all)
 	}
 	if !strings.Contains(out.String(), "server: 4 OTel events from 1 sessions") {
 		t.Errorf("summary: %s", out.String())
@@ -78,5 +78,28 @@ func TestExportOTelBackfillsBeforeLiveStart(t *testing.T) {
 	}
 	if len(events) != 0 || !strings.Contains(out.String(), "server: 0 OTel events from 0 sessions") {
 		t.Errorf("re-run sent again: %d batches, %s", len(events), out.String())
+	}
+}
+
+func TestHistoryPreservesCallCounts(t *testing.T) {
+	scan := Scan{Rows: []Event{
+		{Agent: config.Claude, Session: "a", TS: 2, Cost: 1},
+		{Agent: config.Claude, Session: "a", TS: 3, Cost: 2},
+		{Agent: config.OpenCode, Session: "b", Input: 1},
+	}, details: []observation{
+		{Agent: config.Claude, Session: "a", Event: "1", Kind: "tool", Label: "one"},
+		{Agent: config.Claude, Session: "a", Event: "1", Kind: "tool", Label: "two"},
+		{Agent: config.Codex, Session: "c", Event: "2", Kind: "tool", Label: "exec"},
+		{Agent: config.Codex, Session: "c", Event: "3", Kind: "command", Label: "git"},
+	}}
+	counts := map[string]int{}
+	for _, r := range eventRecords(scan) {
+		counts[r.name]++
+		if r.name == "session_cost" && r.ts != 3 {
+			t.Fatal("retained stale cost")
+		}
+	}
+	if counts["tool_result"] != 2 || counts["codex.tool_result"] != 1 || counts["codex.command_execution"] != 1 || counts["session_cost"] != 1 || counts["session_usage"] != 1 || counts["api_request"] != 0 {
+		t.Fatal(counts)
 	}
 }

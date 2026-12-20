@@ -23,6 +23,8 @@ git clone https://github.com/niradler/agent-telemetry && cd agent-telemetry
 make build        # or: go build -o agent-telemetry ./cmd/agent-telemetry
 ```
 
+For a [small SQLite-only build and live SQL queries](docs/gateway.md#small-local-installation), use the local setup guide.
+
 Put the binary on PATH, then work from a private directory outside the repository:
 
 ```bash
@@ -32,7 +34,7 @@ agent-telemetry apply
 agent-telemetry serve             # or: agent-telemetry install, to start at login
 ```
 
-Start a fresh Claude Code or Codex session (OpenCode: `agent-telemetry opencode`), then:
+Start a fresh Claude Code, Codex CLI or OpenCode session (plain `opencode` after `apply`), then:
 
 ```bash
 agent-telemetry status            # per-route delivered, pending, failures
@@ -53,7 +55,7 @@ Already have sessions on disk? Import their counters once: `agent-telemetry hist
 - **Durable delivery.** Each request is filtered, then committed to a SQLite queue for every selected route before the agent gets a 200. Per-route workers retry with backoff and resume after a restart.
 - **Routes.** SQLite for live SQL, DuckDB for analytics, OTLP/HTTP for any collector, direct ClickHouse. Each route can select agents, signals and named events, and add or redact attributes.
 - **History import.** Claude Code projects, Codex sessions and OpenCode's database become usage rows (tokens, tools, prompts) with hashed session ids and no conversation text.
-- **Login service.** `install` registers a macOS LaunchAgent, a Linux systemd user unit or a Windows logon task.
+- **Background service.** `install` registers a macOS LaunchAgent, a Linux systemd user unit or a Windows logon task under the current user.
 - **Reversible agent config.** `apply` changes only the keys it owns, marked by its receiver key; `restore` removes them and keeps every other change, including the agents' own.
 
 Configuration reference: [docs/gateway.md](docs/gateway.md) · [local example](examples/local.json) · [hybrid example](examples/hybrid.json) · [JSON Schema](examples/schema.json) · [storage choices](docs/storage.md)

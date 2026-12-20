@@ -109,6 +109,15 @@ func TestCollectSkipsAppleDouble(t *testing.T) {
 	}
 }
 
+func TestNormalizeModel(t *testing.T) {
+	if got := normalizeModel(`{"id":"deepseek-v4.1-flash-1214","providerID":"bailian-cli"}`); got != "deepseek-v4.1-flash-1214" {
+		t.Fatalf("normalizeModel = %q", got)
+	}
+	if got := normalizeModel("gpt-6.3-astra"); got != "gpt-6.3-astra" {
+		t.Fatalf("normalizeModel plain = %q", got)
+	}
+}
+
 func TestRunRefusesMalformedHistory(t *testing.T) {
 	dir := seed(t)
 	if err := os.WriteFile(filepath.Join(dir, "projects", "bad.jsonl"), []byte("{"), 0o600); err != nil {

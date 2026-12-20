@@ -33,13 +33,13 @@ Usage: agent-telemetry <command> [--config agent-telemetry.json]
 Commands:
   init                     write a starter configuration
   validate                 check the configuration
-  apply [--dry-run]        point Claude Code and Codex at the gateway
+  apply [--dry-run]        point Claude Code, Codex and OpenCode at the gateway
   restore [--dry-run]      put back the agent settings saved by apply
   serve                    run the gateway in the foreground
   proxy                    run the HTTPS proxy that copies telemetry sent to proxy.hosts
   status                   print queue and delivery counters as JSON, and check the proxy
   report                   print local history and live batch summaries
-  history --to a,b [--details] [--before TIME]  import existing sessions: OTLP routes get OTel events, database routes get session tables
+  history --to a,b [--details] [--before TIME]  import existing sessions: OTLP routes get OTel events, local databases get OTel events and session tables, ClickHouse gets session tables
   install | uninstall      start the gateway (and the proxy) at login, or stop doing so
   opencode [-- args...]    run OpenCode with telemetry routed to the gateway
   version                  print the version

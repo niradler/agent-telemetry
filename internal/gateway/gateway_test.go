@@ -5,10 +5,12 @@ import (
 	"compress/gzip"
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -89,6 +91,11 @@ func TestReceiverRejectsBadRequests(t *testing.T) {
 	g, cancel := start(t, cfg, filepath.Join(t.TempDir(), "q.sqlite"))
 	defer func() { cancel(); g.Close() }()
 	h := g.Handler("key")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/report", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("SQLite report HTTP status: %d", w.Code)
+	}
 	cases := []struct {
 		name, path, key, body string
 		want                  int
@@ -178,6 +185,66 @@ func TestOpenCodeSpansAreFilteredPerRoute(t *testing.T) {
 		if key == "" && w.Code != http.StatusUnauthorized || key != "" && strings.Count(w.Body.String(), "mean duration 3.0 ms") != 2 {
 			t.Fatalf("report %q: %d %s", key, w.Code, w.Body.String())
 		}
+	}
+}
+
+func TestDuckDBAndClickHouseWorkTogether(t *testing.T) {
+	t.Setenv("TEST_CH_PASSWORD", "clickhouse-secret")
+	var offline atomic.Bool
+	offline.Store(true)
+	var mu sync.Mutex
+	var batches []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-ClickHouse-User") != "telemetry_ingest" || r.Header.Get("X-ClickHouse-Key") != "clickhouse-secret" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if offline.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		mu.Lock()
+		batches = append(batches, string(body))
+		mu.Unlock()
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	local := config.Destination{Name: "local", Type: config.DuckDB, Path: filepath.Join(dir, "telemetry.duckdb"), RetentionDays: 3650}
+	company := config.Destination{Name: "company", Type: config.ClickHouse, Endpoint: server.URL, User: "telemetry_ingest", PasswordEnv: "TEST_CH_PASSWORD"}
+	cfg := config.Config{Agents: []config.Agent{config.Claude}, BufferMiB: 4, Destinations: []config.Destination{local, company}}
+	g, cancel := start(t, cfg, filepath.Join(dir, "queue.sqlite"))
+	defer func() { cancel(); g.Close() }()
+	h := g.Handler("k")
+	if code := post(h, "/claude/v1/logs", "k", sample, false); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	eventually(t, func() bool {
+		var n int
+		_ = g.routes[0].sink.(*sink.Local).DB.QueryRow("SELECT count(*) FROM gateway_logs").Scan(&n)
+		return n == 1 && g.pending(t) == 1
+	})
+	var localLogs int
+	if err := g.routes[0].sink.(*sink.Local).DB.QueryRow("SELECT count(*) FROM gateway_logs").Scan(&localLogs); err != nil || localLogs != 1 {
+		t.Fatalf("local DuckDB logs while ClickHouse is down: %d %v", localLogs, err)
+	}
+
+	offline.Store(false)
+	eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(batches) == 1 && g.pending(t) == 0
+	})
+	mu.Lock()
+	body := batches[0]
+	mu.Unlock()
+	if !strings.HasPrefix(body, "INSERT INTO agents.gateway_batches FORMAT JSONEachRow\n") || !strings.Contains(body, `"agent":"claude"`) || !strings.Contains(body, `"signal":"logs"`) {
+		t.Fatalf("ClickHouse batch: %s", body)
 	}
 }
 
