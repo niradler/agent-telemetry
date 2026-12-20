@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1] / "server" / "grafana" / "dashboards"
+LAYOUTS = Path(__file__).resolve().parents[1] / "server" / "duckdb" / "layouts"
 DS = {"type": "motherduck-duckdb-datasource", "uid": "duckdb"}
 TIME = "ts BETWEEN ceil(cast(${__from} AS BIGINT)/1000) AND floor(cast(${__to} AS BIGINT)/1000)"
 FILTER = "if(agent='claude','claude_code',agent) IN (${source:sqlstring})"
@@ -152,7 +153,8 @@ QUERIES = {
 def render(output):
     output.mkdir(parents=True, exist_ok=True)
     for name, queries in QUERIES.items():
-        dashboard = json.loads((SOURCE / f"{name}.json").read_text(encoding="utf-8"))
+        layout = LAYOUTS / f"{name}.json"
+        dashboard = json.loads((layout if layout.exists() else SOURCE / f"{name}.json").read_text(encoding="utf-8"))
         dashboard["panels"] = [p for p in dashboard["panels"] if p["type"] != "row"]
         if {p["id"] for p in dashboard["panels"]} != queries.keys():
             raise ValueError(f"Missing DuckDB panel mapping in {name}")
