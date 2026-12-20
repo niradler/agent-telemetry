@@ -118,8 +118,9 @@ QUERIES = {
             {RATE} {OBS} AND kind='command' GROUP BY method ORDER BY Runs DESC""",
         11: f"""SELECT label AS Program,count(*) AS Runs,{SESSIONS} AS Sessions,{FAIL} AS Failed,
             {RATE} {OBS} AND kind='command' GROUP BY label ORDER BY Runs DESC LIMIT 30""",
-        12: f"""SELECT {USES},max(skill_bytes)/1024 AS "File KiB",
-            round(max(skill_bytes)*{SESSIONS}/1024) AS "KiB Ã— sessions"
+        12: f"""SELECT label AS Skill,max(skill_bytes) AS "File size",{SESSIONS} AS Sessions,
+            countif(kind='skill')::BIGINT AS Invocations,countif(kind='skill_file')::BIGINT AS "File references",
+            max(skill_bytes)*{SESSIONS} AS "Estimated total"
             {SKILLS} GROUP BY label HAVING max(skill_bytes)>0 AND Sessions>=2
             ORDER BY max(skill_bytes)*{SESSIONS} DESC LIMIT 25""",
         13: f"""SELECT label AS Skill,{SESSIONS} AS Sessions,round(median(active_seconds)/60) AS "Median min",
@@ -169,7 +170,7 @@ def render(output):
             if var["name"] == "server":
                 var["datasource"] = DS
                 var["query"] = f"SELECT DISTINCT server {OBS} AND kind='mcp' UNION SELECT 'unclassified' ORDER BY server"
-        dashboard["description"] = "Local DuckDB Â· Imported history from agent-telemetry history --details"
+        dashboard["description"] = "Local DuckDB - Imported history from agent-telemetry history --details"
         (output / f"{name}.json").write_text(json.dumps(dashboard, indent=2), encoding="utf-8")
 
 
