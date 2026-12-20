@@ -49,7 +49,7 @@ Already have sessions on disk? Import their counters once: `agent-telemetry hist
 | Codex CLI | Yes | Yes | Yes |
 | OpenCode | Yes | Yes | Derived from span counts and durations |
 
-- **Private by default.** Log bodies, span events, links and incoming resource attributes are dropped; only an allowlist of scalar attributes (model, tokens, cost, durations, tool name, error class, session id) survives. Per-route `redact` removes more. Details: [privacy and failure behavior](docs/gateway.md#privacy-and-failure-behavior).
+- **Private by default.** Log bodies, span events, links and incoming resource attributes are dropped; prompt, input, output, argument and identity attributes are dropped, and emails, IPs, home paths and tokens are scrubbed from the rest. [Choose what is sent](docs/customize.md) shows how to keep or remove more. Per-route `redact` removes more. Details: [privacy and failure behavior](docs/gateway.md#privacy-and-failure-behavior).
 - **Durable delivery.** Each request is filtered, then committed to a SQLite queue for every selected route before the agent gets a 200. Per-route workers retry with backoff and resume after a restart.
 - **Routes.** SQLite for live SQL, DuckDB for analytics, OTLP/HTTP for any collector, direct ClickHouse. Each route can select agents, signals and named events, and add or redact attributes.
 - **History import.** Claude Code projects, Codex sessions and OpenCode's database become usage rows (tokens, tools, prompts) with hashed session ids and no conversation text.

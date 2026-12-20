@@ -63,7 +63,7 @@ func eventRecords(scan Scan) []otelRecord {
 			}
 			if r.Input+r.Output+r.Cached > 0 {
 				add(r.Agent, r.Session, r.TS, "codex.sse_event", str("event.kind", "response.completed"),
-					num("input_token_count", int64(r.Input)), num("output_token_count", int64(r.Output)), num("cached_token_count", int64(r.Cached)))
+					num("input_token_count", int64(r.Input+r.Cached)), num("output_token_count", int64(r.Output)), num("cached_token_count", int64(r.Cached)))
 			}
 		}
 	}

@@ -8,44 +8,34 @@
     "to": "now"
   },
   "timezone": "utc",
-  "templating": {
-    "list": [
-      {
-        "type": "custom",
-        "name": "source",
-        "label": "Agent",
-        "multi": true,
-        "includeAll": true,
-        "query": "claude_code,codex,opencode",
-        "current": {
-          "text": "All",
-          "value": "$__all"
-        }
-      },
-      {
-        "type": "query",
-        "name": "server",
-        "label": "MCP server",
-        "datasource": {
-          "type": "grafana-clickhouse-datasource",
-          "uid": "clickhouse"
-        },
-        "query": "SELECT DISTINCT server FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='mcp' UNION DISTINCT SELECT 'unclassified' AS server ORDER BY server",
-        "refresh": 2,
-        "multi": true,
-        "includeAll": true,
-        "current": {
-          "text": "All",
-          "value": "$__all"
-        }
-      }
-    ]
-  },
+  "links": [
+    {
+      "keepTime": true,
+      "url": "/d/agent-patterns/work-patterns",
+      "title": "Work patterns",
+      "type": "link",
+      "includeVars": true
+    },
+    {
+      "keepTime": true,
+      "url": "/d/agents/coding-agents",
+      "title": "Cache & usage",
+      "type": "link",
+      "includeVars": true
+    },
+    {
+      "keepTime": true,
+      "url": "/d/agent-history/session-history",
+      "title": "Session timeline",
+      "type": "link"
+    }
+  ],
+  "description": "Live OTel events from the agents, plus history backfilled in the same shape by `history --to <otlp route>`.",
   "panels": [
     {
       "id": 1,
       "title": "MCP calls",
-      "description": "MCP completion records and Claude MCP calls. ORC tool_invoke is attributed to its named target once. Failure rates use known outcomes only. Latency covers only timed calls. Server selection affects MCP panels.",
+      "description": "MCP tool calls from live OTel (Claude tool_result, Codex codex.tool_result). Failure rates use known outcomes only; latency covers timed calls.",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -67,7 +57,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT count() AS total FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='mcp' AND server IN (${server:singlequote})"
+          "rawSql": "SELECT countIf(tool AND server!='' AND server IN (${server:singlequote})) AS total FROM (SELECT Timestamp AS ts, multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) AS agent, LogAttributes['event.name'] AS ev, if(LogAttributes['session.id']!='',LogAttributes['session.id'],LogAttributes['conversation.id']) AS session, LogAttributes['model'] AS model, (LogAttributes['event.name']='api_request' OR (LogAttributes['event.name']='codex.sse_event' AND LogAttributes['event.kind']='response.completed')) AS request, if(LogAttributes['event.name']='api_request',toUInt64OrZero(LogAttributes['input_tokens']),toUInt64OrZero(LogAttributes['input_token_count'])-least(toUInt64OrZero(LogAttributes['input_token_count']),toUInt64OrZero(LogAttributes['cached_token_count']))) AS uncached, toUInt64OrZero(LogAttributes['output_tokens'])+toUInt64OrZero(LogAttributes['output_token_count']) AS output, toUInt64OrZero(LogAttributes['cache_read_tokens'])+toUInt64OrZero(LogAttributes['cached_token_count']) AS cache_read, toUInt64OrZero(LogAttributes['cache_creation_tokens']) AS cache_write, toFloat64OrZero(LogAttributes['cost_usd']) AS cost, LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt') AS prompt, LogAttributes['event.name'] IN ('tool_result','codex.tool_result') AS tool, multiIf(LogAttributes['event.name'] NOT IN ('tool_result','codex.tool_result'),'',LogAttributes['mcp_server.name']!='',LogAttributes['mcp_server.name'],LogAttributes['mcp_server']!='',LogAttributes['mcp_server'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_server_name')) AS server, if(server!='',multiIf(LogAttributes['mcp_tool.name']!='',LogAttributes['mcp_tool.name'],LogAttributes['mcp_server']!='',LogAttributes['tool_name'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name')!='',JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name'),LogAttributes['tool_name']),LogAttributes['tool_name']) AS tool_name, LogAttributes['success'] AS success, toFloat64OrZero(LogAttributes['duration_ms']) AS duration, if(LogAttributes['event.name']='skill_activated',LogAttributes['skill.name'],'') AS skill, toUInt64OrZero(LogAttributes['context_window_size']) AS window, LogAttributes['event.name']='compaction' AS compaction FROM otel.otel_logs WHERE multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) IN (${source:singlequote}) AND $__timeFilter(Timestamp) AND LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt','api_request','codex.sse_event','tool_result','codex.tool_result','skill_activated','compaction'))"
         }
       ],
       "options": {
@@ -93,7 +83,7 @@
           },
           "unit": "locale",
           "decimals": 0,
-          "noValue": "\u2014"
+          "noValue": "—"
         },
         "overrides": []
       }
@@ -101,7 +91,7 @@
     {
       "id": 2,
       "title": "Servers",
-      "description": "MCP completion records and Claude MCP calls. ORC tool_invoke is attributed to its named target once. Failure rates use known outcomes only. Latency covers only timed calls. Server selection affects MCP panels.",
+      "description": "MCP tool calls from live OTel (Claude tool_result, Codex codex.tool_result). Failure rates use known outcomes only; latency covers timed calls.",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -123,7 +113,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT uniqExact(server) AS total FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='mcp' AND server IN (${server:singlequote})"
+          "rawSql": "SELECT uniqExactIf(server, tool AND server!='' AND server IN (${server:singlequote})) AS total FROM (SELECT Timestamp AS ts, multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) AS agent, LogAttributes['event.name'] AS ev, if(LogAttributes['session.id']!='',LogAttributes['session.id'],LogAttributes['conversation.id']) AS session, LogAttributes['model'] AS model, (LogAttributes['event.name']='api_request' OR (LogAttributes['event.name']='codex.sse_event' AND LogAttributes['event.kind']='response.completed')) AS request, if(LogAttributes['event.name']='api_request',toUInt64OrZero(LogAttributes['input_tokens']),toUInt64OrZero(LogAttributes['input_token_count'])-least(toUInt64OrZero(LogAttributes['input_token_count']),toUInt64OrZero(LogAttributes['cached_token_count']))) AS uncached, toUInt64OrZero(LogAttributes['output_tokens'])+toUInt64OrZero(LogAttributes['output_token_count']) AS output, toUInt64OrZero(LogAttributes['cache_read_tokens'])+toUInt64OrZero(LogAttributes['cached_token_count']) AS cache_read, toUInt64OrZero(LogAttributes['cache_creation_tokens']) AS cache_write, toFloat64OrZero(LogAttributes['cost_usd']) AS cost, LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt') AS prompt, LogAttributes['event.name'] IN ('tool_result','codex.tool_result') AS tool, multiIf(LogAttributes['event.name'] NOT IN ('tool_result','codex.tool_result'),'',LogAttributes['mcp_server.name']!='',LogAttributes['mcp_server.name'],LogAttributes['mcp_server']!='',LogAttributes['mcp_server'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_server_name')) AS server, if(server!='',multiIf(LogAttributes['mcp_tool.name']!='',LogAttributes['mcp_tool.name'],LogAttributes['mcp_server']!='',LogAttributes['tool_name'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name')!='',JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name'),LogAttributes['tool_name']),LogAttributes['tool_name']) AS tool_name, LogAttributes['success'] AS success, toFloat64OrZero(LogAttributes['duration_ms']) AS duration, if(LogAttributes['event.name']='skill_activated',LogAttributes['skill.name'],'') AS skill, toUInt64OrZero(LogAttributes['context_window_size']) AS window, LogAttributes['event.name']='compaction' AS compaction FROM otel.otel_logs WHERE multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) IN (${source:singlequote}) AND $__timeFilter(Timestamp) AND LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt','api_request','codex.sse_event','tool_result','codex.tool_result','skill_activated','compaction'))"
         }
       ],
       "options": {
@@ -145,11 +135,11 @@
         "defaults": {
           "color": {
             "mode": "fixed",
-            "fixedColor": "#E4EAF3"
+            "fixedColor": "#77AAFF"
           },
           "unit": "locale",
           "decimals": 0,
-          "noValue": "\u2014"
+          "noValue": "—"
         },
         "overrides": []
       }
@@ -157,7 +147,7 @@
     {
       "id": 3,
       "title": "Distinct tools",
-      "description": "MCP completion records and Claude MCP calls. ORC tool_invoke is attributed to its named target once. Failure rates use known outcomes only. Latency covers only timed calls. Server selection affects MCP panels.",
+      "description": "MCP tool calls from live OTel (Claude tool_result, Codex codex.tool_result). Failure rates use known outcomes only; latency covers timed calls.",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -179,7 +169,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT uniqExact(server,label) AS total FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='mcp' AND server IN (${server:singlequote})"
+          "rawSql": "SELECT uniqExactIf((server,tool_name), tool AND server!='' AND server IN (${server:singlequote})) AS total FROM (SELECT Timestamp AS ts, multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) AS agent, LogAttributes['event.name'] AS ev, if(LogAttributes['session.id']!='',LogAttributes['session.id'],LogAttributes['conversation.id']) AS session, LogAttributes['model'] AS model, (LogAttributes['event.name']='api_request' OR (LogAttributes['event.name']='codex.sse_event' AND LogAttributes['event.kind']='response.completed')) AS request, if(LogAttributes['event.name']='api_request',toUInt64OrZero(LogAttributes['input_tokens']),toUInt64OrZero(LogAttributes['input_token_count'])-least(toUInt64OrZero(LogAttributes['input_token_count']),toUInt64OrZero(LogAttributes['cached_token_count']))) AS uncached, toUInt64OrZero(LogAttributes['output_tokens'])+toUInt64OrZero(LogAttributes['output_token_count']) AS output, toUInt64OrZero(LogAttributes['cache_read_tokens'])+toUInt64OrZero(LogAttributes['cached_token_count']) AS cache_read, toUInt64OrZero(LogAttributes['cache_creation_tokens']) AS cache_write, toFloat64OrZero(LogAttributes['cost_usd']) AS cost, LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt') AS prompt, LogAttributes['event.name'] IN ('tool_result','codex.tool_result') AS tool, multiIf(LogAttributes['event.name'] NOT IN ('tool_result','codex.tool_result'),'',LogAttributes['mcp_server.name']!='',LogAttributes['mcp_server.name'],LogAttributes['mcp_server']!='',LogAttributes['mcp_server'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_server_name')) AS server, if(server!='',multiIf(LogAttributes['mcp_tool.name']!='',LogAttributes['mcp_tool.name'],LogAttributes['mcp_server']!='',LogAttributes['tool_name'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name')!='',JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name'),LogAttributes['tool_name']),LogAttributes['tool_name']) AS tool_name, LogAttributes['success'] AS success, toFloat64OrZero(LogAttributes['duration_ms']) AS duration, if(LogAttributes['event.name']='skill_activated',LogAttributes['skill.name'],'') AS skill, toUInt64OrZero(LogAttributes['context_window_size']) AS window, LogAttributes['event.name']='compaction' AS compaction FROM otel.otel_logs WHERE multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) IN (${source:singlequote}) AND $__timeFilter(Timestamp) AND LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt','api_request','codex.sse_event','tool_result','codex.tool_result','skill_activated','compaction'))"
         }
       ],
       "options": {
@@ -201,11 +191,11 @@
         "defaults": {
           "color": {
             "mode": "fixed",
-            "fixedColor": "#54D8B0"
+            "fixedColor": "#77AAFF"
           },
           "unit": "locale",
           "decimals": 0,
-          "noValue": "\u2014"
+          "noValue": "—"
         },
         "overrides": []
       }
@@ -213,7 +203,7 @@
     {
       "id": 4,
       "title": "Failed calls",
-      "description": "MCP completion records and Claude MCP calls. ORC tool_invoke is attributed to its named target once. Failure rates use known outcomes only. Latency covers only timed calls. Server selection affects MCP panels.",
+      "description": "MCP tool calls from live OTel (Claude tool_result, Codex codex.tool_result). Failure rates use known outcomes only; latency covers timed calls.",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -235,7 +225,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT countIf(status IN ('error','failed')) AS total FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='mcp' AND server IN (${server:singlequote})"
+          "rawSql": "SELECT countIf(tool AND server!='' AND server IN (${server:singlequote}) AND success='false') AS total FROM (SELECT Timestamp AS ts, multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) AS agent, LogAttributes['event.name'] AS ev, if(LogAttributes['session.id']!='',LogAttributes['session.id'],LogAttributes['conversation.id']) AS session, LogAttributes['model'] AS model, (LogAttributes['event.name']='api_request' OR (LogAttributes['event.name']='codex.sse_event' AND LogAttributes['event.kind']='response.completed')) AS request, if(LogAttributes['event.name']='api_request',toUInt64OrZero(LogAttributes['input_tokens']),toUInt64OrZero(LogAttributes['input_token_count'])-least(toUInt64OrZero(LogAttributes['input_token_count']),toUInt64OrZero(LogAttributes['cached_token_count']))) AS uncached, toUInt64OrZero(LogAttributes['output_tokens'])+toUInt64OrZero(LogAttributes['output_token_count']) AS output, toUInt64OrZero(LogAttributes['cache_read_tokens'])+toUInt64OrZero(LogAttributes['cached_token_count']) AS cache_read, toUInt64OrZero(LogAttributes['cache_creation_tokens']) AS cache_write, toFloat64OrZero(LogAttributes['cost_usd']) AS cost, LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt') AS prompt, LogAttributes['event.name'] IN ('tool_result','codex.tool_result') AS tool, multiIf(LogAttributes['event.name'] NOT IN ('tool_result','codex.tool_result'),'',LogAttributes['mcp_server.name']!='',LogAttributes['mcp_server.name'],LogAttributes['mcp_server']!='',LogAttributes['mcp_server'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_server_name')) AS server, if(server!='',multiIf(LogAttributes['mcp_tool.name']!='',LogAttributes['mcp_tool.name'],LogAttributes['mcp_server']!='',LogAttributes['tool_name'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name')!='',JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name'),LogAttributes['tool_name']),LogAttributes['tool_name']) AS tool_name, LogAttributes['success'] AS success, toFloat64OrZero(LogAttributes['duration_ms']) AS duration, if(LogAttributes['event.name']='skill_activated',LogAttributes['skill.name'],'') AS skill, toUInt64OrZero(LogAttributes['context_window_size']) AS window, LogAttributes['event.name']='compaction' AS compaction FROM otel.otel_logs WHERE multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) IN (${source:singlequote}) AND $__timeFilter(Timestamp) AND LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt','api_request','codex.sse_event','tool_result','codex.tool_result','skill_activated','compaction'))"
         }
       ],
       "options": {
@@ -257,11 +247,11 @@
         "defaults": {
           "color": {
             "mode": "fixed",
-            "fixedColor": "#FF8277"
+            "fixedColor": "#77AAFF"
           },
           "unit": "locale",
           "decimals": 0,
-          "noValue": "\u2014"
+          "noValue": "—"
         },
         "overrides": []
       }
@@ -269,7 +259,7 @@
     {
       "id": 5,
       "title": "Failure rate",
-      "description": "MCP completion records and Claude MCP calls. ORC tool_invoke is attributed to its named target once. Failure rates use known outcomes only. Latency covers only timed calls. Server selection affects MCP panels.",
+      "description": "MCP tool calls from live OTel (Claude tool_result, Codex codex.tool_result). Failure rates use known outcomes only; latency covers timed calls.",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -291,7 +281,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT 100*countIf(status IN ('error','failed'))/nullIf(countIf(status!=''),0) AS total FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='mcp' AND server IN (${server:singlequote})"
+          "rawSql": "SELECT 100*countIf(tool AND server!='' AND server IN (${server:singlequote}) AND success='false')/nullIf(countIf(tool AND server!='' AND server IN (${server:singlequote}) AND success IN ('true','false')),0) AS total FROM (SELECT Timestamp AS ts, multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) AS agent, LogAttributes['event.name'] AS ev, if(LogAttributes['session.id']!='',LogAttributes['session.id'],LogAttributes['conversation.id']) AS session, LogAttributes['model'] AS model, (LogAttributes['event.name']='api_request' OR (LogAttributes['event.name']='codex.sse_event' AND LogAttributes['event.kind']='response.completed')) AS request, if(LogAttributes['event.name']='api_request',toUInt64OrZero(LogAttributes['input_tokens']),toUInt64OrZero(LogAttributes['input_token_count'])-least(toUInt64OrZero(LogAttributes['input_token_count']),toUInt64OrZero(LogAttributes['cached_token_count']))) AS uncached, toUInt64OrZero(LogAttributes['output_tokens'])+toUInt64OrZero(LogAttributes['output_token_count']) AS output, toUInt64OrZero(LogAttributes['cache_read_tokens'])+toUInt64OrZero(LogAttributes['cached_token_count']) AS cache_read, toUInt64OrZero(LogAttributes['cache_creation_tokens']) AS cache_write, toFloat64OrZero(LogAttributes['cost_usd']) AS cost, LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt') AS prompt, LogAttributes['event.name'] IN ('tool_result','codex.tool_result') AS tool, multiIf(LogAttributes['event.name'] NOT IN ('tool_result','codex.tool_result'),'',LogAttributes['mcp_server.name']!='',LogAttributes['mcp_server.name'],LogAttributes['mcp_server']!='',LogAttributes['mcp_server'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_server_name')) AS server, if(server!='',multiIf(LogAttributes['mcp_tool.name']!='',LogAttributes['mcp_tool.name'],LogAttributes['mcp_server']!='',LogAttributes['tool_name'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name')!='',JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name'),LogAttributes['tool_name']),LogAttributes['tool_name']) AS tool_name, LogAttributes['success'] AS success, toFloat64OrZero(LogAttributes['duration_ms']) AS duration, if(LogAttributes['event.name']='skill_activated',LogAttributes['skill.name'],'') AS skill, toUInt64OrZero(LogAttributes['context_window_size']) AS window, LogAttributes['event.name']='compaction' AS compaction FROM otel.otel_logs WHERE multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) IN (${source:singlequote}) AND $__timeFilter(Timestamp) AND LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt','api_request','codex.sse_event','tool_result','codex.tool_result','skill_activated','compaction'))"
         }
       ],
       "options": {
@@ -313,11 +303,11 @@
         "defaults": {
           "color": {
             "mode": "fixed",
-            "fixedColor": "#F6B866"
+            "fixedColor": "#77AAFF"
           },
           "unit": "percent",
           "decimals": 1,
-          "noValue": "\u2014"
+          "noValue": "—"
         },
         "overrides": []
       }
@@ -325,7 +315,7 @@
     {
       "id": 6,
       "title": "p95 duration",
-      "description": "MCP completion records and Claude MCP calls. ORC tool_invoke is attributed to its named target once. Failure rates use known outcomes only. Latency covers only timed calls. Server selection affects MCP panels.",
+      "description": "MCP tool calls from live OTel (Claude tool_result, Codex codex.tool_result). Failure rates use known outcomes only; latency covers timed calls.",
       "type": "stat",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -347,7 +337,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT if(countIf(duration_ms>0)>0,quantileExactIf(0.95)(duration_ms,duration_ms>0),NULL) AS total FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='mcp' AND server IN (${server:singlequote})"
+          "rawSql": "SELECT quantileIf(0.95)(duration, tool AND server!='' AND server IN (${server:singlequote}) AND duration>0) AS total FROM (SELECT Timestamp AS ts, multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) AS agent, LogAttributes['event.name'] AS ev, if(LogAttributes['session.id']!='',LogAttributes['session.id'],LogAttributes['conversation.id']) AS session, LogAttributes['model'] AS model, (LogAttributes['event.name']='api_request' OR (LogAttributes['event.name']='codex.sse_event' AND LogAttributes['event.kind']='response.completed')) AS request, if(LogAttributes['event.name']='api_request',toUInt64OrZero(LogAttributes['input_tokens']),toUInt64OrZero(LogAttributes['input_token_count'])-least(toUInt64OrZero(LogAttributes['input_token_count']),toUInt64OrZero(LogAttributes['cached_token_count']))) AS uncached, toUInt64OrZero(LogAttributes['output_tokens'])+toUInt64OrZero(LogAttributes['output_token_count']) AS output, toUInt64OrZero(LogAttributes['cache_read_tokens'])+toUInt64OrZero(LogAttributes['cached_token_count']) AS cache_read, toUInt64OrZero(LogAttributes['cache_creation_tokens']) AS cache_write, toFloat64OrZero(LogAttributes['cost_usd']) AS cost, LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt') AS prompt, LogAttributes['event.name'] IN ('tool_result','codex.tool_result') AS tool, multiIf(LogAttributes['event.name'] NOT IN ('tool_result','codex.tool_result'),'',LogAttributes['mcp_server.name']!='',LogAttributes['mcp_server.name'],LogAttributes['mcp_server']!='',LogAttributes['mcp_server'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_server_name')) AS server, if(server!='',multiIf(LogAttributes['mcp_tool.name']!='',LogAttributes['mcp_tool.name'],LogAttributes['mcp_server']!='',LogAttributes['tool_name'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name')!='',JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name'),LogAttributes['tool_name']),LogAttributes['tool_name']) AS tool_name, LogAttributes['success'] AS success, toFloat64OrZero(LogAttributes['duration_ms']) AS duration, if(LogAttributes['event.name']='skill_activated',LogAttributes['skill.name'],'') AS skill, toUInt64OrZero(LogAttributes['context_window_size']) AS window, LogAttributes['event.name']='compaction' AS compaction FROM otel.otel_logs WHERE multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) IN (${source:singlequote}) AND $__timeFilter(Timestamp) AND LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt','api_request','codex.sse_event','tool_result','codex.tool_result','skill_activated','compaction'))"
         }
       ],
       "options": {
@@ -369,11 +359,11 @@
         "defaults": {
           "color": {
             "mode": "fixed",
-            "fixedColor": "#BD9DFF"
+            "fixedColor": "#77AAFF"
           },
           "unit": "ms",
           "decimals": 0,
-          "noValue": "\u2014"
+          "noValue": "—"
         },
         "overrides": []
       }
@@ -381,7 +371,7 @@
     {
       "id": 7,
       "title": "MCP servers / Volume and reliability",
-      "description": "MCP completion records and Claude MCP calls. ORC tool_invoke is attributed to its named target once. Failure rates use known outcomes only. Latency covers only timed calls. Server selection affects MCP panels.",
+      "description": "MCP tool calls from live OTel (Claude tool_result, Codex codex.tool_result). Failure rates use known outcomes only; latency covers timed calls.",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -403,7 +393,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT server AS Server,count() AS Calls,uniqExact(label) AS Tools,countIf(status IN ('error','failed')) AS Failed,100*countIf(status IN ('error','failed'))/nullIf(countIf(status!=''),0) AS `Fail %` FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='mcp' AND server IN (${server:singlequote}) GROUP BY server ORDER BY Calls DESC"
+          "rawSql": "SELECT server AS Server, count() AS Calls, uniqExact(tool_name) AS Tools, countIf(success='false') AS Failed, 100*countIf(success='false')/nullIf(countIf(success IN ('true','false')),0) AS `Fail %`, quantileIf(0.95)(duration, duration>0) AS `p95 ms` FROM (SELECT Timestamp AS ts, multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) AS agent, LogAttributes['event.name'] AS ev, if(LogAttributes['session.id']!='',LogAttributes['session.id'],LogAttributes['conversation.id']) AS session, LogAttributes['model'] AS model, (LogAttributes['event.name']='api_request' OR (LogAttributes['event.name']='codex.sse_event' AND LogAttributes['event.kind']='response.completed')) AS request, if(LogAttributes['event.name']='api_request',toUInt64OrZero(LogAttributes['input_tokens']),toUInt64OrZero(LogAttributes['input_token_count'])-least(toUInt64OrZero(LogAttributes['input_token_count']),toUInt64OrZero(LogAttributes['cached_token_count']))) AS uncached, toUInt64OrZero(LogAttributes['output_tokens'])+toUInt64OrZero(LogAttributes['output_token_count']) AS output, toUInt64OrZero(LogAttributes['cache_read_tokens'])+toUInt64OrZero(LogAttributes['cached_token_count']) AS cache_read, toUInt64OrZero(LogAttributes['cache_creation_tokens']) AS cache_write, toFloat64OrZero(LogAttributes['cost_usd']) AS cost, LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt') AS prompt, LogAttributes['event.name'] IN ('tool_result','codex.tool_result') AS tool, multiIf(LogAttributes['event.name'] NOT IN ('tool_result','codex.tool_result'),'',LogAttributes['mcp_server.name']!='',LogAttributes['mcp_server.name'],LogAttributes['mcp_server']!='',LogAttributes['mcp_server'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_server_name')) AS server, if(server!='',multiIf(LogAttributes['mcp_tool.name']!='',LogAttributes['mcp_tool.name'],LogAttributes['mcp_server']!='',LogAttributes['tool_name'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name')!='',JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name'),LogAttributes['tool_name']),LogAttributes['tool_name']) AS tool_name, LogAttributes['success'] AS success, toFloat64OrZero(LogAttributes['duration_ms']) AS duration, if(LogAttributes['event.name']='skill_activated',LogAttributes['skill.name'],'') AS skill, toUInt64OrZero(LogAttributes['context_window_size']) AS window, LogAttributes['event.name']='compaction' AS compaction FROM otel.otel_logs WHERE multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) IN (${source:singlequote}) AND $__timeFilter(Timestamp) AND LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt','api_request','codex.sse_event','tool_result','codex.tool_result','skill_activated','compaction')) WHERE tool AND server!='' AND server IN (${server:singlequote}) GROUP BY server ORDER BY Calls DESC"
         }
       ],
       "options": {
@@ -422,306 +412,6 @@
           }
         },
         "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Server"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 160
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Calls"
-            },
-            "properties": [
-              {
-                "id": "min",
-                "value": 0
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#77AAFF"
-                }
-              },
-              {
-                "id": "unit",
-                "value": "locale"
-              },
-              {
-                "id": "decimals",
-                "value": 0
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "gauge",
-                  "mode": "gradient"
-                }
-              },
-              {
-                "id": "custom.width",
-                "value": 140
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Fail %"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "percent"
-              },
-              {
-                "id": "decimals",
-                "value": 1
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 8,
-      "title": "Where failures concentrate / By tool",
-      "description": "MCP completion records and Claude MCP calls. ORC tool_invoke is attributed to its named target once. Failure rates use known outcomes only. Latency covers only timed calls. Server selection affects MCP panels.",
-      "type": "table",
-      "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 3,
-        "w": 12,
-        "h": 10
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-clickhouse-datasource",
-            "uid": "clickhouse"
-          },
-          "editorType": "sql",
-          "format": 1,
-          "queryType": "table",
-          "rawSql": "SELECT concat(server,' / ',label) AS Tool,countIf(status IN ('error','failed')) AS Failed,countIf(status!='') AS Known,100*countIf(status IN ('error','failed'))/nullIf(countIf(status!=''),0) AS `Fail %` FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='mcp' AND server IN (${server:singlequote}) GROUP BY server,label HAVING Failed>0 ORDER BY Failed DESC LIMIT 20"
-        }
-      ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "locale",
-          "decimals": 0,
-          "custom": {
-            "minWidth": 75
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Failed"
-            },
-            "properties": [
-              {
-                "id": "min",
-                "value": 0
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#FF8277"
-                }
-              },
-              {
-                "id": "unit",
-                "value": "locale"
-              },
-              {
-                "id": "decimals",
-                "value": 0
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "gauge",
-                  "mode": "gradient"
-                }
-              },
-              {
-                "id": "custom.width",
-                "value": 110
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Known"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 78
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Fail %"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 78
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Fail %"
-            },
-            "properties": [
-              {
-                "id": "unit",
-                "value": "percent"
-              },
-              {
-                "id": "decimals",
-                "value": 1
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 9,
-      "title": "MCP tool inventory / Select a server above to drill down",
-      "description": "MCP completion records and Claude MCP calls. ORC tool_invoke is attributed to its named target once. Failure rates use known outcomes only. Latency covers only timed calls. Server selection affects MCP panels.",
-      "type": "table",
-      "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 13,
-        "w": 24,
-        "h": 10
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-clickhouse-datasource",
-            "uid": "clickhouse"
-          },
-          "editorType": "sql",
-          "format": 1,
-          "queryType": "table",
-          "rawSql": "SELECT server AS Server,label AS Tool,count() AS Calls,uniqExact(session_key) AS Sessions,countIf(status IN ('error','failed')) AS Failed,countIf(status='') AS Unknown,100*countIf(status IN ('error','failed'))/nullIf(countIf(status!=''),0) AS `Fail %`,countIf(duration_ms>0) AS Timed,if(countIf(duration_ms>0)>0,quantileExactIf(0.95)(duration_ms,duration_ms>0),NULL) AS `p95 ms` FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='mcp' AND server IN (${server:singlequote}) GROUP BY server,label ORDER BY Calls DESC"
-        }
-      ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "locale",
-          "decimals": 0,
-          "custom": {
-            "minWidth": 75
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Server"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 160
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Tool"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 310
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Calls"
-            },
-            "properties": [
-              {
-                "id": "min",
-                "value": 0
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#77AAFF"
-                }
-              },
-              {
-                "id": "unit",
-                "value": "locale"
-              },
-              {
-                "id": "decimals",
-                "value": 0
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "gauge",
-                  "mode": "gradient"
-                }
-              },
-              {
-                "id": "custom.width",
-                "value": 152
-              }
-            ]
-          },
           {
             "matcher": {
               "id": "byName",
@@ -747,6 +437,136 @@
               {
                 "id": "unit",
                 "value": "ms"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 8,
+      "title": "Where failures concentrate / By tool",
+      "description": "MCP tool calls from live OTel (Claude tool_result, Codex codex.tool_result). Failure rates use known outcomes only; latency covers timed calls.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 3,
+        "w": 12,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT server AS Server, tool_name AS Tool, count() AS Calls, countIf(success='false') AS Failed, 100*countIf(success='false')/nullIf(countIf(success IN ('true','false')),0) AS `Fail %` FROM (SELECT Timestamp AS ts, multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) AS agent, LogAttributes['event.name'] AS ev, if(LogAttributes['session.id']!='',LogAttributes['session.id'],LogAttributes['conversation.id']) AS session, LogAttributes['model'] AS model, (LogAttributes['event.name']='api_request' OR (LogAttributes['event.name']='codex.sse_event' AND LogAttributes['event.kind']='response.completed')) AS request, if(LogAttributes['event.name']='api_request',toUInt64OrZero(LogAttributes['input_tokens']),toUInt64OrZero(LogAttributes['input_token_count'])-least(toUInt64OrZero(LogAttributes['input_token_count']),toUInt64OrZero(LogAttributes['cached_token_count']))) AS uncached, toUInt64OrZero(LogAttributes['output_tokens'])+toUInt64OrZero(LogAttributes['output_token_count']) AS output, toUInt64OrZero(LogAttributes['cache_read_tokens'])+toUInt64OrZero(LogAttributes['cached_token_count']) AS cache_read, toUInt64OrZero(LogAttributes['cache_creation_tokens']) AS cache_write, toFloat64OrZero(LogAttributes['cost_usd']) AS cost, LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt') AS prompt, LogAttributes['event.name'] IN ('tool_result','codex.tool_result') AS tool, multiIf(LogAttributes['event.name'] NOT IN ('tool_result','codex.tool_result'),'',LogAttributes['mcp_server.name']!='',LogAttributes['mcp_server.name'],LogAttributes['mcp_server']!='',LogAttributes['mcp_server'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_server_name')) AS server, if(server!='',multiIf(LogAttributes['mcp_tool.name']!='',LogAttributes['mcp_tool.name'],LogAttributes['mcp_server']!='',LogAttributes['tool_name'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name')!='',JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name'),LogAttributes['tool_name']),LogAttributes['tool_name']) AS tool_name, LogAttributes['success'] AS success, toFloat64OrZero(LogAttributes['duration_ms']) AS duration, if(LogAttributes['event.name']='skill_activated',LogAttributes['skill.name'],'') AS skill, toUInt64OrZero(LogAttributes['context_window_size']) AS window, LogAttributes['event.name']='compaction' AS compaction FROM otel.otel_logs WHERE multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) IN (${source:singlequote}) AND $__timeFilter(Timestamp) AND LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt','api_request','codex.sse_event','tool_result','codex.tool_result','skill_activated','compaction')) WHERE tool AND server!='' AND server IN (${server:singlequote}) GROUP BY server, tool_name HAVING Failed>0 ORDER BY Failed DESC LIMIT 40"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Fail %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 9,
+      "title": "MCP tool inventory / Select a server above to drill down",
+      "description": "MCP tool calls from live OTel (Claude tool_result, Codex codex.tool_result). Failure rates use known outcomes only; latency covers timed calls.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT server AS Server, tool_name AS Tool, count() AS Calls, uniqExact(session) AS Sessions, quantileIf(0.5)(duration, duration>0) AS `p50 ms`, max(ts) AS `Last used` FROM (SELECT Timestamp AS ts, multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) AS agent, LogAttributes['event.name'] AS ev, if(LogAttributes['session.id']!='',LogAttributes['session.id'],LogAttributes['conversation.id']) AS session, LogAttributes['model'] AS model, (LogAttributes['event.name']='api_request' OR (LogAttributes['event.name']='codex.sse_event' AND LogAttributes['event.kind']='response.completed')) AS request, if(LogAttributes['event.name']='api_request',toUInt64OrZero(LogAttributes['input_tokens']),toUInt64OrZero(LogAttributes['input_token_count'])-least(toUInt64OrZero(LogAttributes['input_token_count']),toUInt64OrZero(LogAttributes['cached_token_count']))) AS uncached, toUInt64OrZero(LogAttributes['output_tokens'])+toUInt64OrZero(LogAttributes['output_token_count']) AS output, toUInt64OrZero(LogAttributes['cache_read_tokens'])+toUInt64OrZero(LogAttributes['cached_token_count']) AS cache_read, toUInt64OrZero(LogAttributes['cache_creation_tokens']) AS cache_write, toFloat64OrZero(LogAttributes['cost_usd']) AS cost, LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt') AS prompt, LogAttributes['event.name'] IN ('tool_result','codex.tool_result') AS tool, multiIf(LogAttributes['event.name'] NOT IN ('tool_result','codex.tool_result'),'',LogAttributes['mcp_server.name']!='',LogAttributes['mcp_server.name'],LogAttributes['mcp_server']!='',LogAttributes['mcp_server'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_server_name')) AS server, if(server!='',multiIf(LogAttributes['mcp_tool.name']!='',LogAttributes['mcp_tool.name'],LogAttributes['mcp_server']!='',LogAttributes['tool_name'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name')!='',JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name'),LogAttributes['tool_name']),LogAttributes['tool_name']) AS tool_name, LogAttributes['success'] AS success, toFloat64OrZero(LogAttributes['duration_ms']) AS duration, if(LogAttributes['event.name']='skill_activated',LogAttributes['skill.name'],'') AS skill, toUInt64OrZero(LogAttributes['context_window_size']) AS window, LogAttributes['event.name']='compaction' AS compaction FROM otel.otel_logs WHERE multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) IN (${source:singlequote}) AND $__timeFilter(Timestamp) AND LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt','api_request','codex.sse_event','tool_result','codex.tool_result','skill_activated','compaction')) WHERE tool AND server!='' AND server IN (${server:singlequote}) GROUP BY server, tool_name ORDER BY Calls DESC LIMIT 200"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "p50 ms"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "ms"
+              },
+              {
+                "id": "decimals",
+                "value": 0
               }
             ]
           }
@@ -756,7 +576,7 @@
     {
       "id": 10,
       "title": "Agent tools / Top 40 by calls",
-      "description": "Native tool records include Claude MCP calls and Codex wrappers. Do not add these counts to MCP observations.",
+      "description": "",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -766,359 +586,6 @@
         "x": 0,
         "y": 23,
         "w": 12,
-        "h": 11
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-clickhouse-datasource",
-            "uid": "clickhouse"
-          },
-          "editorType": "sql",
-          "format": 1,
-          "queryType": "table",
-          "rawSql": "SELECT multiIf(source='claude_code','Claude Code',source='codex','Codex','OpenCode') AS Agent,label AS Tool,count() AS Calls,uniqExact(session_key) AS Sessions FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind='tool' GROUP BY source,label ORDER BY Calls DESC LIMIT 40"
-        }
-      ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "locale",
-          "decimals": 0,
-          "custom": {
-            "minWidth": 75
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Agent"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 118
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Calls"
-            },
-            "properties": [
-              {
-                "id": "min",
-                "value": 0
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#54D8B0"
-                }
-              },
-              {
-                "id": "unit",
-                "value": "locale"
-              },
-              {
-                "id": "decimals",
-                "value": 0
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "gauge",
-                  "mode": "gradient"
-                }
-              },
-              {
-                "id": "custom.width",
-                "value": 150
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Sessions"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 90
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 11,
-      "title": "Skills / Explicit calls and file references",
-      "description": "Invoked counts explicit Skill calls. Refs counts tool calls referencing a skill file, once per skill per call. References are not proof of invocation.",
-      "type": "table",
-      "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse"
-      },
-      "gridPos": {
-        "x": 12,
-        "y": 23,
-        "w": 12,
-        "h": 11
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-clickhouse-datasource",
-            "uid": "clickhouse"
-          },
-          "editorType": "sql",
-          "format": 1,
-          "queryType": "table",
-          "rawSql": "SELECT label AS Skill,countIf(kind='skill') AS Invoked,countIf(kind='skill_file') AS Refs,uniqExact(session_key) AS Sessions FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind IN ('skill','skill_file') GROUP BY label ORDER BY Invoked DESC, Refs DESC LIMIT 50"
-        }
-      ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "locale",
-          "decimals": 0,
-          "custom": {
-            "minWidth": 75
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Invoked"
-            },
-            "properties": [
-              {
-                "id": "min",
-                "value": 0
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#54D8B0"
-                }
-              },
-              {
-                "id": "unit",
-                "value": "locale"
-              },
-              {
-                "id": "decimals",
-                "value": 0
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "gauge",
-                  "mode": "gradient"
-                }
-              },
-              {
-                "id": "custom.width",
-                "value": 112
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Refs"
-            },
-            "properties": [
-              {
-                "id": "min",
-                "value": 0
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#F6B866"
-                }
-              },
-              {
-                "id": "unit",
-                "value": "locale"
-              },
-              {
-                "id": "decimals",
-                "value": 0
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "gauge",
-                  "mode": "gradient"
-                }
-              },
-              {
-                "id": "custom.width",
-                "value": 98
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Sessions"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 94
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 12,
-      "title": "Context pressure / Per-request input, including cache reads",
-      "description": "Request input is a context-size proxy. Window utilization is only computed when the agent supplies a limit. A compaction record does not establish why compaction occurred.",
-      "type": "table",
-      "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 34,
-        "w": 24,
-        "h": 6
-      },
-      "targets": [
-        {
-          "refId": "A",
-          "datasource": {
-            "type": "grafana-clickhouse-datasource",
-            "uid": "clickhouse"
-          },
-          "editorType": "sql",
-          "format": 1,
-          "queryType": "table",
-          "rawSql": "SELECT multiIf(source='claude_code','Claude Code',source='codex','Codex','OpenCode') AS Agent,countIf(kind='request') AS Samples,quantileExactIf(0.5)(request_input,kind='request') AS Median,quantileExactIf(0.95)(request_input,kind='request') AS p95,max(request_input) AS Peak,countIf(context_limit>0) AS `Known limit`,if(countIf(context_limit>0)>0,countIf(context_limit>0 AND request_input>=context_limit*0.8),NULL) AS `Above 80%`,countIf(kind='compaction') AS Compactions FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind IN ('request','compaction') GROUP BY source ORDER BY p95 DESC"
-        }
-      ],
-      "options": {
-        "showHeader": true,
-        "cellHeight": "sm",
-        "footer": {
-          "show": false
-        }
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "locale",
-          "decimals": 0,
-          "custom": {
-            "minWidth": 75
-          }
-        },
-        "overrides": [
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Agent"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 155
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "p95"
-            },
-            "properties": [
-              {
-                "id": "min",
-                "value": 0
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#BD9DFF"
-                }
-              },
-              {
-                "id": "unit",
-                "value": "locale"
-              },
-              {
-                "id": "decimals",
-                "value": 0
-              },
-              {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "gauge",
-                  "mode": "gradient"
-                }
-              },
-              {
-                "id": "custom.width",
-                "value": 200
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Compactions"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 150
-              }
-            ]
-          }
-        ]
-      }
-    },
-    {
-      "id": 13,
-      "title": "Long sessions / Ranked by estimated active minutes",
-      "description": "UTC dates. Active time sums consecutive event gaps at most five minutes, excluding idle gaps. Elapsed is wall time in the selected range. Window % is peak reported request input divided by its reported limit. Unknown limits are blank.",
-      "type": "table",
-      "datasource": {
-        "type": "grafana-clickhouse-datasource",
-        "uid": "clickhouse"
-      },
-      "gridPos": {
-        "x": 0,
-        "y": 40,
-        "w": 24,
         "h": 12
       },
       "targets": [
@@ -1131,7 +598,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT multiIf(source='claude_code','Claude Code',source='codex','Codex','OpenCode') AS Agent,substring(session_key,1,10) AS Session, toString(toDate(started)) AS Started,dateDiff('second',started,ended)/60 AS `Elapsed min`, arraySum(arrayFilter(x->x<=300,arrayDifference(ticks)))/60 AS `Active min`,calls AS Tools,generated AS Output,nullIf(peak,0) AS `Peak input`,peak_share AS `Window %`,compacted AS Compactions FROM (SELECT source,session_key,min(ts) AS started,max(ts) AS ended, sum(tools) AS calls,sum(output_tokens) AS generated,sum(input_tokens) AS fresh,arraySort(groupArray(toUnixTimestamp(ts))) AS ticks FROM agents.dashboard_activity WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) GROUP BY source,session_key) AS activity LEFT JOIN (SELECT source,session_key,countIf(kind='request') AS samples, max(request_input) AS peak,max(100*request_input/nullIf(context_limit,0)) AS peak_share,countIf(kind='compaction') AS compacted FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind IN ('request','compaction') GROUP BY source,session_key) AS context_data USING (source,session_key) ORDER BY `Active min` DESC LIMIT 60"
+          "rawSql": "SELECT multiIf(agent='claude_code','Claude Code',agent='codex','Codex',agent) AS Agent, if(server!='',concat(server,' · ',tool_name),tool_name) AS Tool, count() AS Calls, countIf(success='false') AS Failed, quantileIf(0.5)(duration, duration>0) AS `p50 ms` FROM (SELECT Timestamp AS ts, multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) AS agent, LogAttributes['event.name'] AS ev, if(LogAttributes['session.id']!='',LogAttributes['session.id'],LogAttributes['conversation.id']) AS session, LogAttributes['model'] AS model, (LogAttributes['event.name']='api_request' OR (LogAttributes['event.name']='codex.sse_event' AND LogAttributes['event.kind']='response.completed')) AS request, if(LogAttributes['event.name']='api_request',toUInt64OrZero(LogAttributes['input_tokens']),toUInt64OrZero(LogAttributes['input_token_count'])-least(toUInt64OrZero(LogAttributes['input_token_count']),toUInt64OrZero(LogAttributes['cached_token_count']))) AS uncached, toUInt64OrZero(LogAttributes['output_tokens'])+toUInt64OrZero(LogAttributes['output_token_count']) AS output, toUInt64OrZero(LogAttributes['cache_read_tokens'])+toUInt64OrZero(LogAttributes['cached_token_count']) AS cache_read, toUInt64OrZero(LogAttributes['cache_creation_tokens']) AS cache_write, toFloat64OrZero(LogAttributes['cost_usd']) AS cost, LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt') AS prompt, LogAttributes['event.name'] IN ('tool_result','codex.tool_result') AS tool, multiIf(LogAttributes['event.name'] NOT IN ('tool_result','codex.tool_result'),'',LogAttributes['mcp_server.name']!='',LogAttributes['mcp_server.name'],LogAttributes['mcp_server']!='',LogAttributes['mcp_server'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_server_name')) AS server, if(server!='',multiIf(LogAttributes['mcp_tool.name']!='',LogAttributes['mcp_tool.name'],LogAttributes['mcp_server']!='',LogAttributes['tool_name'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name')!='',JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name'),LogAttributes['tool_name']),LogAttributes['tool_name']) AS tool_name, LogAttributes['success'] AS success, toFloat64OrZero(LogAttributes['duration_ms']) AS duration, if(LogAttributes['event.name']='skill_activated',LogAttributes['skill.name'],'') AS skill, toUInt64OrZero(LogAttributes['context_window_size']) AS window, LogAttributes['event.name']='compaction' AS compaction FROM otel.otel_logs WHERE multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) IN (${source:singlequote}) AND $__timeFilter(Timestamp) AND LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt','api_request','codex.sse_event','tool_result','codex.tool_result','skill_activated','compaction')) WHERE tool GROUP BY agent, Tool ORDER BY Calls DESC LIMIT 40"
         }
       ],
       "options": {
@@ -1153,74 +620,141 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "Agent"
+              "options": "p50 ms"
             },
             "properties": [
-              {
-                "id": "custom.width",
-                "value": 116
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Session"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 115
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Started"
-            },
-            "properties": [
-              {
-                "id": "custom.width",
-                "value": 112
-              }
-            ]
-          },
-          {
-            "matcher": {
-              "id": "byName",
-              "options": "Active min"
-            },
-            "properties": [
-              {
-                "id": "min",
-                "value": 0
-              },
-              {
-                "id": "color",
-                "value": {
-                  "mode": "fixed",
-                  "fixedColor": "#77AAFF"
-                }
-              },
               {
                 "id": "unit",
-                "value": "locale"
+                "value": "ms"
               },
               {
                 "id": "decimals",
                 "value": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 11,
+      "title": "Skills / Activations",
+      "description": "Claude skill_activated events.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 23,
+        "w": 12,
+        "h": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT skill AS Skill, count() AS Activations, uniqExact(session) AS Sessions, max(ts) AS `Last used` FROM (SELECT Timestamp AS ts, multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) AS agent, LogAttributes['event.name'] AS ev, if(LogAttributes['session.id']!='',LogAttributes['session.id'],LogAttributes['conversation.id']) AS session, LogAttributes['model'] AS model, (LogAttributes['event.name']='api_request' OR (LogAttributes['event.name']='codex.sse_event' AND LogAttributes['event.kind']='response.completed')) AS request, if(LogAttributes['event.name']='api_request',toUInt64OrZero(LogAttributes['input_tokens']),toUInt64OrZero(LogAttributes['input_token_count'])-least(toUInt64OrZero(LogAttributes['input_token_count']),toUInt64OrZero(LogAttributes['cached_token_count']))) AS uncached, toUInt64OrZero(LogAttributes['output_tokens'])+toUInt64OrZero(LogAttributes['output_token_count']) AS output, toUInt64OrZero(LogAttributes['cache_read_tokens'])+toUInt64OrZero(LogAttributes['cached_token_count']) AS cache_read, toUInt64OrZero(LogAttributes['cache_creation_tokens']) AS cache_write, toFloat64OrZero(LogAttributes['cost_usd']) AS cost, LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt') AS prompt, LogAttributes['event.name'] IN ('tool_result','codex.tool_result') AS tool, multiIf(LogAttributes['event.name'] NOT IN ('tool_result','codex.tool_result'),'',LogAttributes['mcp_server.name']!='',LogAttributes['mcp_server.name'],LogAttributes['mcp_server']!='',LogAttributes['mcp_server'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_server_name')) AS server, if(server!='',multiIf(LogAttributes['mcp_tool.name']!='',LogAttributes['mcp_tool.name'],LogAttributes['mcp_server']!='',LogAttributes['tool_name'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name')!='',JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name'),LogAttributes['tool_name']),LogAttributes['tool_name']) AS tool_name, LogAttributes['success'] AS success, toFloat64OrZero(LogAttributes['duration_ms']) AS duration, if(LogAttributes['event.name']='skill_activated',LogAttributes['skill.name'],'') AS skill, toUInt64OrZero(LogAttributes['context_window_size']) AS window, LogAttributes['event.name']='compaction' AS compaction FROM otel.otel_logs WHERE multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) IN (${source:singlequote}) AND $__timeFilter(Timestamp) AND LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt','api_request','codex.sse_event','tool_result','codex.tool_result','skill_activated','compaction')) WHERE skill!='' GROUP BY skill ORDER BY Activations DESC LIMIT 40"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "minWidth": 75
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 12,
+      "title": "Context pressure / Peak request input per session",
+      "description": "Input per request includes cache reads and writes. Window comes from Claude's context_window_size.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 35,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT multiIf(agent='claude_code','Claude Code',agent='codex','Codex',agent) AS Agent, substring(session,1,10) AS Session, toString(toDate(min(ts))) AS Started, max(uncached+cache_read+cache_write) AS `Peak input`, max(window) AS Window, 100*max(uncached+cache_read+cache_write)/nullIf(max(window),0) AS `Window %`, countIf(compaction) AS Compactions FROM (SELECT Timestamp AS ts, multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) AS agent, LogAttributes['event.name'] AS ev, if(LogAttributes['session.id']!='',LogAttributes['session.id'],LogAttributes['conversation.id']) AS session, LogAttributes['model'] AS model, (LogAttributes['event.name']='api_request' OR (LogAttributes['event.name']='codex.sse_event' AND LogAttributes['event.kind']='response.completed')) AS request, if(LogAttributes['event.name']='api_request',toUInt64OrZero(LogAttributes['input_tokens']),toUInt64OrZero(LogAttributes['input_token_count'])-least(toUInt64OrZero(LogAttributes['input_token_count']),toUInt64OrZero(LogAttributes['cached_token_count']))) AS uncached, toUInt64OrZero(LogAttributes['output_tokens'])+toUInt64OrZero(LogAttributes['output_token_count']) AS output, toUInt64OrZero(LogAttributes['cache_read_tokens'])+toUInt64OrZero(LogAttributes['cached_token_count']) AS cache_read, toUInt64OrZero(LogAttributes['cache_creation_tokens']) AS cache_write, toFloat64OrZero(LogAttributes['cost_usd']) AS cost, LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt') AS prompt, LogAttributes['event.name'] IN ('tool_result','codex.tool_result') AS tool, multiIf(LogAttributes['event.name'] NOT IN ('tool_result','codex.tool_result'),'',LogAttributes['mcp_server.name']!='',LogAttributes['mcp_server.name'],LogAttributes['mcp_server']!='',LogAttributes['mcp_server'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_server_name')) AS server, if(server!='',multiIf(LogAttributes['mcp_tool.name']!='',LogAttributes['mcp_tool.name'],LogAttributes['mcp_server']!='',LogAttributes['tool_name'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name')!='',JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name'),LogAttributes['tool_name']),LogAttributes['tool_name']) AS tool_name, LogAttributes['success'] AS success, toFloat64OrZero(LogAttributes['duration_ms']) AS duration, if(LogAttributes['event.name']='skill_activated',LogAttributes['skill.name'],'') AS skill, toUInt64OrZero(LogAttributes['context_window_size']) AS window, LogAttributes['event.name']='compaction' AS compaction FROM otel.otel_logs WHERE multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) IN (${source:singlequote}) AND $__timeFilter(Timestamp) AND LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt','api_request','codex.sse_event','tool_result','codex.tool_result','skill_activated','compaction')) WHERE session!='' AND (request OR compaction) GROUP BY agent, session ORDER BY `Peak input` DESC LIMIT 40"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Peak input"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
               },
               {
-                "id": "custom.cellOptions",
-                "value": {
-                  "type": "gauge",
-                  "mode": "gradient"
-                }
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Window"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
               },
               {
-                "id": "custom.width",
-                "value": 165
+                "id": "decimals",
+                "value": 0
               }
             ]
           },
@@ -1239,16 +773,99 @@
                 "value": 1
               }
             ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 13,
+      "title": "Long sessions / Ranked by estimated active minutes",
+      "description": "Active minutes sum gaps between events up to five minutes.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 45,
+        "w": 24,
+        "h": 12
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT multiIf(agent='claude_code','Claude Code',agent='codex','Codex',agent) AS Agent, substring(session,1,10) AS Session, toString(toDate(min(ts))) AS Started, dateDiff('second',min(ts),max(ts))/60 AS `Elapsed min`, arraySum(arrayFilter(x->x<=300,arrayDifference(arraySort(groupArray(toUnixTimestamp(ts))))))/60 AS `Active min`, countIf(tool) AS Tools, countIf(prompt) AS Prompts, sum(output) AS Output, countIf(compaction) AS Compactions FROM (SELECT Timestamp AS ts, multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) AS agent, LogAttributes['event.name'] AS ev, if(LogAttributes['session.id']!='',LogAttributes['session.id'],LogAttributes['conversation.id']) AS session, LogAttributes['model'] AS model, (LogAttributes['event.name']='api_request' OR (LogAttributes['event.name']='codex.sse_event' AND LogAttributes['event.kind']='response.completed')) AS request, if(LogAttributes['event.name']='api_request',toUInt64OrZero(LogAttributes['input_tokens']),toUInt64OrZero(LogAttributes['input_token_count'])-least(toUInt64OrZero(LogAttributes['input_token_count']),toUInt64OrZero(LogAttributes['cached_token_count']))) AS uncached, toUInt64OrZero(LogAttributes['output_tokens'])+toUInt64OrZero(LogAttributes['output_token_count']) AS output, toUInt64OrZero(LogAttributes['cache_read_tokens'])+toUInt64OrZero(LogAttributes['cached_token_count']) AS cache_read, toUInt64OrZero(LogAttributes['cache_creation_tokens']) AS cache_write, toFloat64OrZero(LogAttributes['cost_usd']) AS cost, LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt') AS prompt, LogAttributes['event.name'] IN ('tool_result','codex.tool_result') AS tool, multiIf(LogAttributes['event.name'] NOT IN ('tool_result','codex.tool_result'),'',LogAttributes['mcp_server.name']!='',LogAttributes['mcp_server.name'],LogAttributes['mcp_server']!='',LogAttributes['mcp_server'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_server_name')) AS server, if(server!='',multiIf(LogAttributes['mcp_tool.name']!='',LogAttributes['mcp_tool.name'],LogAttributes['mcp_server']!='',LogAttributes['tool_name'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name')!='',JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name'),LogAttributes['tool_name']),LogAttributes['tool_name']) AS tool_name, LogAttributes['success'] AS success, toFloat64OrZero(LogAttributes['duration_ms']) AS duration, if(LogAttributes['event.name']='skill_activated',LogAttributes['skill.name'],'') AS skill, toUInt64OrZero(LogAttributes['context_window_size']) AS window, LogAttributes['event.name']='compaction' AS compaction FROM otel.otel_logs WHERE multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) IN (${source:singlequote}) AND $__timeFilter(Timestamp) AND LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt','api_request','codex.sse_event','tool_result','codex.tool_result','skill_activated','compaction')) WHERE session!='' GROUP BY agent, session ORDER BY `Active min` DESC LIMIT 60"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "minWidth": 75
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Elapsed min"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "m"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
           },
           {
             "matcher": {
               "id": "byName",
-              "options": "Compactions"
+              "options": "Active min"
             },
             "properties": [
               {
-                "id": "custom.width",
-                "value": 131
+                "id": "unit",
+                "value": "m"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Output"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
               }
             ]
           }
@@ -1256,26 +873,37 @@
       }
     }
   ],
-  "links": [
-    {
-      "keepTime": true,
-      "url": "/d/agent-patterns/work-patterns",
-      "title": "Work patterns",
-      "type": "link",
-      "includeVars": true
-    },
-    {
-      "keepTime": true,
-      "url": "/d/agents/coding-agents",
-      "title": "Cache & usage",
-      "type": "link",
-      "includeVars": true
-    },
-    {
-      "keepTime": true,
-      "url": "/d/agent-history/session-history",
-      "title": "Session timeline",
-      "type": "link"
-    }
-  ]
+  "templating": {
+    "list": [
+      {
+        "type": "custom",
+        "name": "source",
+        "label": "Agent",
+        "multi": true,
+        "includeAll": true,
+        "query": "claude_code,codex,opencode",
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      },
+      {
+        "type": "query",
+        "name": "server",
+        "label": "MCP server",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "query": "SELECT DISTINCT server FROM (SELECT Timestamp AS ts, multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) AS agent, LogAttributes['event.name'] AS ev, if(LogAttributes['session.id']!='',LogAttributes['session.id'],LogAttributes['conversation.id']) AS session, LogAttributes['model'] AS model, (LogAttributes['event.name']='api_request' OR (LogAttributes['event.name']='codex.sse_event' AND LogAttributes['event.kind']='response.completed')) AS request, if(LogAttributes['event.name']='api_request',toUInt64OrZero(LogAttributes['input_tokens']),toUInt64OrZero(LogAttributes['input_token_count'])-least(toUInt64OrZero(LogAttributes['input_token_count']),toUInt64OrZero(LogAttributes['cached_token_count']))) AS uncached, toUInt64OrZero(LogAttributes['output_tokens'])+toUInt64OrZero(LogAttributes['output_token_count']) AS output, toUInt64OrZero(LogAttributes['cache_read_tokens'])+toUInt64OrZero(LogAttributes['cached_token_count']) AS cache_read, toUInt64OrZero(LogAttributes['cache_creation_tokens']) AS cache_write, toFloat64OrZero(LogAttributes['cost_usd']) AS cost, LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt') AS prompt, LogAttributes['event.name'] IN ('tool_result','codex.tool_result') AS tool, multiIf(LogAttributes['event.name'] NOT IN ('tool_result','codex.tool_result'),'',LogAttributes['mcp_server.name']!='',LogAttributes['mcp_server.name'],LogAttributes['mcp_server']!='',LogAttributes['mcp_server'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_server_name')) AS server, if(server!='',multiIf(LogAttributes['mcp_tool.name']!='',LogAttributes['mcp_tool.name'],LogAttributes['mcp_server']!='',LogAttributes['tool_name'],JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name')!='',JSONExtractString(LogAttributes['tool_parameters'],'mcp_tool_name'),LogAttributes['tool_name']),LogAttributes['tool_name']) AS tool_name, LogAttributes['success'] AS success, toFloat64OrZero(LogAttributes['duration_ms']) AS duration, if(LogAttributes['event.name']='skill_activated',LogAttributes['skill.name'],'') AS skill, toUInt64OrZero(LogAttributes['context_window_size']) AS window, LogAttributes['event.name']='compaction' AS compaction FROM otel.otel_logs WHERE multiIf(startsWith(ServiceName,'claude-code'),'claude_code',startsWith(ServiceName,'codex'),'codex',ServiceName) IN (${source:singlequote}) AND $__timeFilter(Timestamp) AND LogAttributes['event.name'] IN ('user_prompt','codex.user_prompt','api_request','codex.sse_event','tool_result','codex.tool_result','skill_activated','compaction')) WHERE tool AND server!='' ORDER BY server",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": "All",
+          "value": "$__all"
+        }
+      }
+    ]
+  }
 }
