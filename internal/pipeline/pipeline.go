@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -49,7 +50,9 @@ func Decode(signal config.Signal, body []byte, isJSON bool) ([]byte, error) {
 	return req.MarshalJSON()
 }
 
-var safeKeys = strings.Fields("event.name event_name session.id session_id conversation.id model model_name gen_ai.request.model gen_ai.response.model gen_ai.usage.input_tokens gen_ai.usage.output_tokens input_tokens output_tokens cache_read_tokens cache_creation_tokens cost_usd duration_ms ttft_ms success error_class tool_name type status status_code result token_type operation agent.version service.version tool_use_id call_id tool_source error_type decision mcp_server.name mcp_tool.name mcp_server_scope server_name server_scope transport_type mcp_server mcp_server_origin tool_namespace skill.name skill.source invocation_trigger context_window_size pre_tokens post_tokens trigger agent_type total_tool_uses total_tokens")
+var sensitiveKeys = strings.Fields("user.email user.id user.account_id user.account_uuid organization.id")
+
+var sensitiveName = regexp.MustCompile(`(?i)(^|[._])(prompt|prompts|completion|messages|instructions|input|output|response|result|args|arguments|parameters|text|content|command|body|message|error)$`)
 
 var droppedFields = []string{"body", "description", "message", "events", "links", "traceState", "schemaUrl", "exemplars", "metadata", "severityText", "entityRefs", "droppedAttributesCount"}
 
@@ -81,8 +84,12 @@ func (f filter) scrub(s string) string {
 	return s
 }
 
+func sensitive(key string) bool {
+	return slices.Contains(sensitiveKeys, key) || sensitiveName.MatchString(key)
+}
+
 func (f filter) allowed(key string) bool {
-	return !config.IsSecretKey(key) && !slices.Contains(f.redact, key) && (slices.Contains(safeKeys, key) || slices.Contains(f.keep, key))
+	return !config.IsSecretKey(key) && !slices.Contains(f.redact, key) && (!sensitive(key) || slices.Contains(f.keep, key))
 }
 
 func (f filter) clean(m object) {
@@ -114,7 +121,6 @@ func (f filter) attributes(in []any) []any {
 		value := obj(obj(a)["value"])
 		if key == "tool_parameters" {
 			out = append(out, f.attributes(toolContext(str(value, "stringValue")))...)
-			continue
 		}
 		if !f.allowed(key) || len(value) != 1 {
 			continue
