@@ -25,6 +25,11 @@ Same as [macOS](macos.md#checks), with logs from `journalctl --user`. The gatewa
 
 ## Known issues
 
+- 2026-12-20, Ubuntu 24.04 (server host), agent-telemetry v0.3.0 (linux-amd64), Claude Code 2.1.346: replaced the
+  Docker mitmproxy with the gateway's `proxy` command, running as `agent-telemetry-proxy.service`. A fresh `claude -p`
+  session sent its pinned logs and metrics through it (upstream `200`), and the server received its `user_prompt`, 58
+  log events and 4 `claude_code.*` metrics with `host.name = box` and no `user.email`.
+
 - 2026-12-19, Ubuntu 24.04: a shell started from inside an agent session inherits that session's variables; to test
   Claude Code telemetry from such a shell, unset `CLAUDE_CODE_*` session variables first.
 - Verified on the server host itself (device on the same machine, no tunnel), Claude Code 2.1 and Codex 0.177.

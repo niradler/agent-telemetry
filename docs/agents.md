@@ -4,12 +4,13 @@
 
 | Agent | Windows version tested | macOS version tested | Live observations |
 |---|---|---|---|
-| Claude Code | 2.1.152 | 2.1.353 (traces only, see below) | Logs, metrics, traces |
+| Claude Code | 2.1.152 | 2.1.353 (pinned logs and metrics through the [proxy](proxy.md)) | Logs, metrics, traces |
 | Codex CLI | 0.174.0 | 0.179 | Logs, metrics, traces |
 | OpenCode | 2.3.0 | not tested | Logs and traces, model duration derived from LLM.stream |
 
 On macOS 15 (2026-12-20) Claude Code under organization-managed settings that pin the logs and metrics endpoints sent
 only traces to the gateway; logs and metrics went to the pinned endpoints and reached the server through the proxy.
+With v0.3.0 (2026-12-20) the gateway's own `proxy` command does this on macOS 27.3 and Ubuntu 24.04.
 
 See [gateway setup](gateway.md) for agent configuration and privacy defaults. OpenCode uses a standalone launcher to avoid changing the shared service. [Upstream export documentation](https://opencode.ai/docs/troubleshooting/#export-telemetry).
 
