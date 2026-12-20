@@ -12,3 +12,4 @@ agent-telemetry.json
 .gateway/
 .gateway-*
 *.gateway.sha256
+.screenshots
