@@ -158,7 +158,10 @@ func (g *Gateway) markLive(agent config.Agent) {
 	path := state.LiveSincePath(g.dir)
 	since := map[config.Agent]int64{}
 	if data, err := state.ReadOptional(path); err == nil && data != nil {
-		json.Unmarshal(data, &since)
+		if err := json.Unmarshal(data, &since); err != nil {
+			slog.Error("read live start failed", "error", err)
+			return
+		}
 	}
 	if since[agent] != 0 {
 		return

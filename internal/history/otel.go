@@ -30,8 +30,8 @@ func str(key, value string) any {
 	return map[string]any{"key": key, "value": map[string]any{"stringValue": value}}
 }
 
-func num(key string, value int64) any {
-	return map[string]any{"key": key, "value": map[string]any{"intValue": strconv.FormatInt(value, 10)}}
+func num(key string, value uint64) any {
+	return map[string]any{"key": key, "value": map[string]any{"intValue": strconv.FormatUint(value, 10)}}
 }
 
 func sessionKey(agent config.Agent) string {
@@ -54,8 +54,8 @@ func eventRecords(scan Scan) []otelRecord {
 				add(r.Agent, r.Session, r.TS, "user_prompt")
 			}
 			if r.Input+r.Output+r.Cached+r.Written > 0 {
-				add(r.Agent, r.Session, r.TS, "api_request", num("input_tokens", int64(r.Input)), num("output_tokens", int64(r.Output)),
-					num("cache_read_tokens", int64(r.Cached)), num("cache_creation_tokens", int64(r.Written)))
+				add(r.Agent, r.Session, r.TS, "api_request", num("input_tokens", r.Input), num("output_tokens", r.Output),
+					num("cache_read_tokens", r.Cached), num("cache_creation_tokens", r.Written))
 			}
 		case config.Codex:
 			if r.Prompts > 0 {
@@ -63,8 +63,9 @@ func eventRecords(scan Scan) []otelRecord {
 			}
 			if r.Input+r.Output+r.Cached > 0 {
 				add(r.Agent, r.Session, r.TS, "codex.sse_event", str("event.kind", "response.completed"),
-					num("input_token_count", int64(r.Input+r.Cached)), num("output_token_count", int64(r.Output)), num("cached_token_count", int64(r.Cached)))
+					num("input_token_count", r.Input+r.Cached), num("output_token_count", r.Output), num("cached_token_count", r.Cached))
 			}
+		default:
 		}
 	}
 	for i, o := range scan.details {
@@ -76,7 +77,7 @@ func eventRecords(scan Scan) []otelRecord {
 				attrs = append(attrs, str("success", strconv.FormatBool(o.Status != "failed")))
 			}
 			if o.Duration > 0 {
-				attrs = append(attrs, num("duration_ms", o.Duration))
+				attrs = append(attrs, map[string]any{"key": "duration_ms", "value": map[string]any{"intValue": strconv.FormatInt(o.Duration, 10)}})
 			}
 			name := "tool_result"
 			if o.Agent == config.Codex {

@@ -101,26 +101,33 @@ func writeClickHouse[T any](ctx context.Context, d config.Destination, table str
 	return nil
 }
 
-func Import(ctx context.Context, cfg config.Config, dir, targets string, before time.Time, dry, details bool, w io.Writer) error {
+func selectRoutes(cfg config.Config, targets string) (dests, otel []config.Destination, err error) {
 	names := strings.Split(targets, ",")
-	var dests, otel []config.Destination
 	for _, d := range cfg.Destinations {
 		if !slices.Contains(names, d.Name) {
 			continue
 		}
 		if d.Type == config.OTLP {
 			if !config.Matches(d.Signals, config.Logs) {
-				return fmt.Errorf("%s: OTel history needs a route that accepts logs", d.Name)
+				return nil, nil, fmt.Errorf("%s: OTel history needs a route that accepts logs", d.Name)
 			}
 			otel = append(otel, d)
 			continue
 		}
 		if d.Events != nil || d.Signals != nil || cfg.Events != nil {
-			return errors.New("history requires dedicated database routes without live event or signal filters")
+			return nil, nil, errors.New("history requires dedicated database routes without live event or signal filters")
 		}
 		dests = append(dests, d)
 	}
-	if (!dry || targets != "") && len(dests)+len(otel) != len(names) {
+	return dests, otel, nil
+}
+
+func Import(ctx context.Context, cfg config.Config, dir, targets string, before time.Time, dry, details bool, w io.Writer) error {
+	dests, otel, err := selectRoutes(cfg, targets)
+	if err != nil {
+		return err
+	}
+	if (!dry || targets != "") && len(dests)+len(otel) != len(strings.Split(targets, ",")) {
 		return errors.New("select route names with --to local,analytics")
 	}
 	started := time.Now()

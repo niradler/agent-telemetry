@@ -130,7 +130,9 @@ var scrubbers sync.Map
 func (p PII) Scrubbers() ([]Scrubber, error) {
 	key := fmt.Sprint(p.Off, p.Patterns)
 	if v, ok := scrubbers.Load(key); ok {
-		return v.([]Scrubber), nil
+		if s, ok := v.([]Scrubber); ok {
+			return s, nil
+		}
 	}
 	all := map[string]string{}
 	for name, re := range BuiltinPII {
@@ -138,9 +140,7 @@ func (p PII) Scrubbers() ([]Scrubber, error) {
 			all[name] = re
 		}
 	}
-	for name, re := range p.Patterns {
-		all[name] = re
-	}
+	maps.Copy(all, p.Patterns)
 	out := []Scrubber{}
 	for _, name := range slices.Sorted(maps.Keys(all)) {
 		re, err := regexp.Compile(all[name])
@@ -277,10 +277,7 @@ func (c *Config) validate(path string) error {
 	case len(c.Rules) > 64 || len(c.Attributes) > 64 || len(c.Keep) > 256:
 		return errors.New("too many enrichment rules or fields")
 	}
-	if err := c.resolveAttributes(c.Attributes); err != nil {
-		return err
-	}
-	if err := c.PII.validate(); err != nil {
+	if err := errors.Join(c.resolveAttributes(c.Attributes), c.PII.validate()); err != nil {
 		return err
 	}
 	for _, r := range c.Rules {
