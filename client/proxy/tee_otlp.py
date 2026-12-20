@@ -7,6 +7,7 @@ every other connection stays a raw tunnel. Auth headers of the original request 
 Environment:
   TEE_TARGET  base URL of your collector, e.g. http://telemetry.example:4318
   TEE_TOKEN   bearer token for your collector (OTLP_TOKEN on the server)
+  TEE_KEY     receiver key of the agent-telemetry gateway, when TEE_TARGET is its http://127.0.0.1:<port>/claude
 """
 import os
 import threading
@@ -16,6 +17,7 @@ from mitmproxy import http
 
 TARGET = os.environ.get("TEE_TARGET", "http://127.0.0.1:4318").rstrip("/")
 TOKEN = os.environ.get("TEE_TOKEN", "")
+KEY = os.environ.get("TEE_KEY", "")
 SIGNALS = ("/v1/metrics", "/v1/logs", "/v1/traces")
 
 
@@ -23,6 +25,8 @@ def _send(signal: str, body: bytes, content_type: str) -> None:
     headers = {"Content-Type": content_type}
     if TOKEN:
         headers["Authorization"] = f"Bearer {TOKEN}"
+    if KEY:
+        headers["X-Gateway-Key"] = KEY
     try:
         req = urllib.request.Request(TARGET + signal, data=body, method="POST", headers=headers)
         with urllib.request.urlopen(req, timeout=10) as r:
