@@ -101,27 +101,30 @@ func writeClickHouse[T any](ctx context.Context, d config.Destination, table str
 	return nil
 }
 
-func Run(ctx context.Context, cfg config.Config, targets string, dry bool, w io.Writer) error {
-	return Import(ctx, cfg, targets, dry, false, w)
-}
-
-func Import(ctx context.Context, cfg config.Config, targets string, dry, details bool, w io.Writer) error {
+func Import(ctx context.Context, cfg config.Config, dir, targets string, before time.Time, dry, details bool, w io.Writer) error {
 	names := strings.Split(targets, ",")
-	var dests []config.Destination
+	var dests, otel []config.Destination
 	for _, d := range cfg.Destinations {
 		if !slices.Contains(names, d.Name) {
 			continue
 		}
-		if d.Type == config.OTLP || d.Events != nil || d.Signals != nil || cfg.Events != nil {
+		if d.Type == config.OTLP {
+			if !config.Matches(d.Signals, config.Logs) {
+				return fmt.Errorf("%s: OTel history needs a route that accepts logs", d.Name)
+			}
+			otel = append(otel, d)
+			continue
+		}
+		if d.Events != nil || d.Signals != nil || cfg.Events != nil {
 			return errors.New("history requires dedicated database routes without live event or signal filters")
 		}
 		dests = append(dests, d)
 	}
-	if (!dry || targets != "") && len(dests) != len(names) {
-		return errors.New("select database names with --to local,analytics")
+	if (!dry || targets != "") && len(dests)+len(otel) != len(names) {
+		return errors.New("select route names with --to local,analytics")
 	}
 	started := time.Now()
-	scan, err := collect(ctx, cfg.Agents, details)
+	scan, err := collect(ctx, cfg.Agents, details || len(otel) > 0)
 	if err != nil {
 		return err
 	}
@@ -142,6 +145,11 @@ func Import(ctx context.Context, cfg config.Config, targets string, dry, details
 	}
 	if details {
 		fmt.Fprintf(w, "Observations: %d (includes project and tool labels)\n", len(scan.details))
+	}
+	if len(otel) > 0 {
+		if err := exportOTel(ctx, cfg, dir, scan, otel, before, dry, w); err != nil {
+			return err
+		}
 	}
 	if dry {
 		return nil

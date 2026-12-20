@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -14,6 +16,7 @@ import (
 	"github.com/niradler/agent-telemetry/internal/pipeline"
 	"github.com/niradler/agent-telemetry/internal/report"
 	"github.com/niradler/agent-telemetry/internal/sink"
+	"github.com/niradler/agent-telemetry/internal/state"
 	"github.com/niradler/agent-telemetry/internal/store"
 )
 
@@ -48,6 +51,8 @@ type route struct {
 
 type Gateway struct {
 	cfg     config.Config
+	dir     string
+	seen    sync.Map
 	db      *sql.DB
 	routes  []*route
 	workers sync.WaitGroup
@@ -70,7 +75,7 @@ func Start(ctx context.Context, cfg config.Config, queuePath string) (*Gateway, 
 	if err != nil {
 		return nil, err
 	}
-	g := &Gateway{cfg: cfg, db: db}
+	g := &Gateway{cfg: cfg, dir: filepath.Dir(queuePath), db: db}
 	for _, d := range cfg.Destinations {
 		s, err := sink.Open(ctx, d)
 		if err != nil {
@@ -136,6 +141,7 @@ func (g *Gateway) accept(ctx context.Context, agent config.Agent, signal config.
 	if err := g.enqueue(ctx, rows, size); err != nil {
 		return err
 	}
+	g.markLive(agent)
 	for _, row := range rows {
 		select {
 		case row.route.wake <- struct{}{}:
@@ -143,6 +149,25 @@ func (g *Gateway) accept(ctx context.Context, agent config.Agent, signal config.
 		}
 	}
 	return nil
+}
+
+func (g *Gateway) markLive(agent config.Agent) {
+	if _, loaded := g.seen.LoadOrStore(agent, true); loaded {
+		return
+	}
+	path := state.LiveSincePath(g.dir)
+	since := map[config.Agent]int64{}
+	if data, err := state.ReadOptional(path); err == nil && data != nil {
+		json.Unmarshal(data, &since)
+	}
+	if since[agent] != 0 {
+		return
+	}
+	since[agent] = time.Now().Unix()
+	data, _ := json.Marshal(since)
+	if err := state.WriteFile(path, data); err != nil {
+		slog.Error("record live start failed", "agent", agent, "error", err)
+	}
 }
 
 func (g *Gateway) enqueue(ctx context.Context, rows []delivery, size int) error {

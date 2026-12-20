@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/niradler/agent-telemetry/internal/config"
 	"github.com/niradler/agent-telemetry/internal/report"
@@ -113,7 +114,7 @@ func TestRunRefusesMalformedHistory(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "projects", "bad.jsonl"), []byte("{"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Run(t.Context(), config.Config{Agents: []config.Agent{config.Claude}}, "", true, io.Discard); err == nil {
+	if err := Import(t.Context(), config.Config{Agents: []config.Agent{config.Claude}}, t.TempDir(), "", time.Time{}, true, false, io.Discard); err == nil {
 		t.Fatal("accepted malformed history")
 	}
 }

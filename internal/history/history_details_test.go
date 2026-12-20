@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/niradler/agent-telemetry/internal/config"
 	"github.com/niradler/agent-telemetry/internal/state"
@@ -140,13 +141,13 @@ func TestDetailDestinationScope(t *testing.T) {
 	d := config.Destination{Name: "local", Type: config.SQLite, Path: filepath.Join(dir, "test.db"), Agents: []config.Agent{config.Claude}}
 	cfg := config.Config{Agents: []config.Agent{config.Codex, config.Claude}, Destinations: []config.Destination{d}}
 	ctx := t.Context()
-	if err := Import(ctx, cfg, d.Name, true, true, io.Discard); err != nil {
+	if err := Import(ctx, cfg, t.TempDir(), d.Name, time.Time{}, true, true, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(d.Path); !os.IsNotExist(err) {
 		t.Fatal("dry run touched database")
 	}
-	if err := Import(ctx, cfg, d.Name, false, true, io.Discard); err != nil {
+	if err := Import(ctx, cfg, t.TempDir(), d.Name, time.Time{}, false, true, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	db, err := store.Open(ctx, d.Type, d.Path)
