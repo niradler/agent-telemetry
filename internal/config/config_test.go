@@ -140,3 +140,29 @@ func TestPIIScrubbersDistinguishPatternSets(t *testing.T) {
 		t.Errorf("got %d and %d scrubbers, want 1 and 2", len(one), len(two))
 	}
 }
+
+func TestLoadProxy(t *testing.T) {
+	load := func(agents, proxy string) (Config, error) {
+		return Load(write(t, `{"version":1,"agents":[`+agents+`],"proxy":`+proxy+`,"destinations":[{"name":"local","type":"sqlite","path":"events.sqlite"}]}`))
+	}
+	cfg, err := load(`"claude"`, `{"hosts":["otlp.example.com"]}`)
+	if err != nil || cfg.Proxy.Port != DefaultProxyPort {
+		t.Fatalf("default port not applied: %+v %v", cfg.Proxy, err)
+	}
+	rejected := map[string][2]string{
+		"port without hosts": {`"claude"`, `{"port":3128}`},
+		"no claude agent":    {`"codex"`, `{"hosts":["otlp.example.com"]}`},
+		"same port":          {`"claude"`, `{"port":14320,"hosts":["otlp.example.com"]}`},
+		"host with port":     {`"claude"`, `{"hosts":["otlp.example.com:443"]}`},
+		"wildcard host":      {`"claude"`, `{"hosts":["*.example.com"]}`},
+		"duplicate host":     {`"claude"`, `{"hosts":["otlp.example.com","otlp.example.com"]}`},
+		"uppercase host":     {`"claude"`, `{"hosts":["OTLP.example.com"]}`},
+	}
+	for name, c := range rejected {
+		t.Run(name, func(t *testing.T) {
+			if _, err := load(c[0], c[1]); err == nil {
+				t.Fatal("accepted")
+			}
+		})
+	}
+}

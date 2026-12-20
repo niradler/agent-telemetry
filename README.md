@@ -70,7 +70,7 @@ Point a gateway route at the collector with `OTLP_TOKEN` from `server/.env` (see
 
 ### Python client (tunnels and full transcripts)
 
-`client/agent-telemetry` is the original device CLI. It manages an ssh tunnel to the server, a local relay with a disk queue, a transcript shipper for full session text (Claude Code, Codex, Gemini CLI, Qwen Code) and an optional tee proxy. It can run next to the Go gateway on the same device: `setup --gateway` leaves agent OTLP settings to the gateway and keeps the relay, tunnel, transcripts and tee ([details](docs/client.md#with-the-go-gateway)). See [docs/client.md](docs/client.md) and, for agents setting up a device, [AGENTS.md](AGENTS.md).
+`client/agent-telemetry` is the original device CLI. It manages an ssh tunnel to the server, a local relay with a disk queue, a transcript shipper for full session text (Claude Code, Codex, Gemini CLI, Qwen Code) It can run next to the Go gateway on the same device: `setup --gateway` leaves agent OTLP settings to the gateway and keeps the relay, tunnel and transcripts ([details](docs/client.md#with-the-go-gateway)). See [docs/client.md](docs/client.md) and, for agents setting up a device, [AGENTS.md](AGENTS.md).
 
 ### Docs
 
@@ -85,7 +85,7 @@ Point a gateway route at the collector with `OTLP_TOKEN` from `server/.env` (see
 | [docs/data-model.md](docs/data-model.md) · [docs/queries.md](docs/queries.md) | Tables, views and example queries |
 | [docs/mcp.md](docs/mcp.md) | Read-only ClickHouse and Grafana MCP access for agents |
 | [docs/security.md](docs/security.md) | What is collected, where secrets live, network exposure |
-| [docs/tee-proxy.md](docs/tee-proxy.md) | Keep a copy of telemetry an organization policy sends elsewhere |
+| [docs/proxy.md](docs/proxy.md) | Keep a copy of telemetry an organization policy sends elsewhere |
 
 ## Contributing
 

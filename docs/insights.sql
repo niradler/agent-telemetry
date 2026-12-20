@@ -22,5 +22,5 @@ SELECT toHour(ts) h, count() prompts FROM agents.prompts GROUP BY h ORDER BY h;
 SELECT skill, uniqExact(session_id) sessions FROM agents.skill_uses WHERE skill!='' GROUP BY skill ORDER BY sessions DESC;
 -- Tool failure rates (live spans)
 SELECT tool_name, count() runs, countIf(NOT success) errs FROM agents.claude_tool_runs GROUP BY tool_name ORDER BY errs DESC;
--- Claude Code's own OTel metrics (teed through the proxy)
+-- Claude Code's own OTel metrics (copied through the proxy)
 SELECT MetricName, sum(Value) FROM otel.otel_metrics_sum WHERE ServiceName='claude-code' GROUP BY MetricName;

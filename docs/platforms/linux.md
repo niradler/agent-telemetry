@@ -6,7 +6,6 @@ See the [Go gateway](../gateway.md). The Go integration suite passed in Linux am
 
 - Python 3.9+, systemd with user services (`systemctl --user`). For units to run without a login session, enable
   lingering: `loginctl enable-linger $USER`.
-- For the tee proxy: Docker (preferred on Linux) or `mitmdump` (pipx install mitmproxy).
 - For `--tunnel`: an ssh alias for the server that works without a prompt.
 
 ## What setup installs
@@ -16,13 +15,13 @@ See the [Go gateway](../gateway.md). The Go integration suite passed in Linux am
 | `agent-telemetry-import.timer` | transcript shipper every 5 minutes (`journalctl --user -u agent-telemetry-import`) |
 | `agent-telemetry-relay.service` | local relay on 127.0.0.1:14319, disk queue in `~/.config/agent-telemetry/relay/queue` |
 | `agent-telemetry-tunnel.service` | ssh tunnel (with `--tunnel`) |
-| `agent-telemetry-proxy.service` | tee proxy when run natively; with Docker it is the `agent-telemetry-proxy` compose project |
 
 In a non-login shell, `systemctl --user` needs `XDG_RUNTIME_DIR=/run/user/$(id -u)`.
 
 ## Checks
 
-Same as [macOS](macos.md#checks), with logs from `journalctl --user` or `docker logs agent-telemetry-proxy-otlp-tee-proxy-1`.
+Same as [macOS](macos.md#checks), with logs from `journalctl --user`. The gateway's [proxy](../proxy.md) runs as
+`agent-telemetry-proxy.service`.
 
 ## Known issues
 
@@ -30,8 +29,8 @@ Same as [macOS](macos.md#checks), with logs from `journalctl --user` or `docker 
   Claude Code telemetry from such a shell, unset `CLAUDE_CODE_*` session variables first.
 - Verified on the server host itself (device on the same machine, no tunnel), Claude Code 2.1 and Codex 0.177.
 - 2026-12-19, Ubuntu 24.04, otelcol-contrib 0.142.0 (linux_amd64), Claude Code 2.1.353, Codex 0.177.4: verified the
-  local relay as a systemd user unit (download and checksum, `validate`, `enable --now`), the Docker tee proxy
-  recreated with the relay as its target, and a live Codex prompt arriving with `host.name = box`. Disk queue check:
+  local relay as a systemd user unit (download and checksum, `validate`, `enable --now`), the Docker mitmproxy
+  proxy recreated with the relay as its target, and a live Codex prompt arriving with `host.name = box`. Disk queue check:
   data sent to a relay whose upstream was down survived a relay shutdown and arrived after restart, with `host.name`
   added by the relay.
 - 2026-12-20, Ubuntu 24.04 (server host), agent-telemetry v0.1.0 release binary (linux-amd64), Claude Code 2.1, Codex
@@ -39,5 +38,5 @@ Same as [macOS](macos.md#checks), with logs from `journalctl --user` or `docker 
   (systemd user unit `agent-telemetry-gateway.service`) with routes `local` (SQLite) and `box` (OTLP to the relay on
   127.0.0.1:14319). A Codex prompt delivered 950 batches (860 spans, 20 logs, 65 metric points with `host.name = box`),
   Claude Code traces went through the gateway, and history import wrote 130,513 records with the service stopped.
-  Claude Code logs and metrics still arrive through the tee proxy because organization-managed settings pin their
+  Claude Code logs and metrics still arrive through the proxy because organization-managed settings pin their
   endpoints.

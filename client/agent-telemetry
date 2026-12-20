@@ -7,8 +7,7 @@
   agent-telemetry uninstall
 
 Configures: Claude Code (~/.claude/settings.json env), Codex (~/.codex/config.toml [otel]),
-Gemini CLI and Qwen Code (settings.json telemetry), the transcript importer timer (systemd or launchd),
-and optionally a local tee proxy for agents whose telemetry is pinned elsewhere.
+Gemini CLI and Qwen Code (settings.json telemetry) and the transcript importer timer (systemd or launchd).
 Every file it edits is backed up next to the original as <file>.bak-agent-telemetry. Stdlib only.
 """
 import argparse
@@ -36,8 +35,11 @@ HOME = Path.home()
 REPO = Path(__file__).resolve().parent
 CONF_DIR = HOME / ".config/agent-telemetry"
 CONFIG = CONF_DIR / "config.json"
-CERT_DIR = CONF_DIR / "certs"
+MITM_CA = CONF_DIR / "certs/mitmproxy-ca-cert.pem"
 PROXY_ENV = CONF_DIR / "proxy.env"
+PROXY_KEYS = ("HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS")
+CONFIG_KEYS = {"otlp_endpoint", "otlp_token", "ingest_url", "ingest_user", "ingest_password", "device", "log_content",
+               "gateway", "extra_roots", "roots", "agents", "claude_keys", "server_ssh", "tunnel"}
 GATEWAY_CONFIG = CONF_DIR / "gateway/agent-telemetry.json"
 ENV_SH = CONF_DIR / "env.sh"
 IMPORTER = REPO / "import_transcripts.py"
@@ -120,14 +122,6 @@ def claude_env(cfg):
     }
     if cfg["log_content"] and not cfg.get("gateway"):
         env.update({"OTEL_LOG_USER_PROMPTS": "1", "OTEL_LOG_TOOL_DETAILS": "1"})
-    if cfg.get("tee_hosts"):
-        no_proxy = ["localhost", "127.0.0.1", "::1", "anthropic.com", ".anthropic.com", "claude.ai", ".claude.ai",
-                    "claude.com", ".claude.com", host_of(cfg["otlp_endpoint"]), host_of(cfg["ingest_url"])]
-        env.update({
-            "HTTPS_PROXY": f"http://127.0.0.1:{cfg['tee_port']}",
-            "NO_PROXY": ",".join(dict.fromkeys(h for h in no_proxy if h)),
-            "NODE_EXTRA_CA_CERTS": str(CERT_DIR / "mitmproxy-ca-cert.pem"),
-        })
     return env
 
 
@@ -136,6 +130,8 @@ def setup_claude(cfg, dry):
     env = data.setdefault("env", {})
     new = claude_env(cfg)
     stale = [k for k in cfg.get("claude_keys", []) if k not in new]
+    if cfg.get("gateway") or env.get("NODE_EXTRA_CA_CERTS") != str(MITM_CA):
+        stale = [k for k in stale if k not in PROXY_KEYS]
     if dry:
         say(f"  would set {len(new)} env keys in {CLAUDE_SETTINGS}, remove {stale or 'none'}")
         return
@@ -303,50 +299,30 @@ def remove_timer():
     say("  importer timer removed")
 
 
-# ---------------------------------------------------------------- tee proxy
-def allow_hosts_regex(hosts):
-    return "^(" + "|".join(re.escape(h) for h in hosts) + ")(:443)?$"
-
-
-def tee_env(cfg):
-    if not cfg.get("gateway"):
-        return {"TEE_TARGET": RELAY_URL}
-    port = json.loads(GATEWAY_CONFIG.read_text()).get("port", 14320) if GATEWAY_CONFIG.exists() else 14320
-    key_file = GATEWAY_CONFIG.parent / ".gateway/receiver.key"
-    if not key_file.exists():
-        raise SystemExit(f"Tee proxy in gateway mode needs {key_file}; start the gateway first (docs/gateway.md).")
-    return {"TEE_TARGET": f"http://127.0.0.1:{port}/claude", "TEE_KEY": key_file.read_text().strip()}
-
-
-def setup_proxy(cfg, dry):
-    hosts = cfg["tee_hosts"]
-    if dry:
-        say(f"  would start tee proxy on 127.0.0.1:{cfg['tee_port']} decrypting only {hosts}")
+# ---------------------------------------------------------------- retired mitmproxy runner
+def remove_mitmproxy(dry):
+    plist = HOME / f"Library/LaunchAgents/{LAUNCHD_PROXY_LABEL}.plist"
+    unit = HOME / ".config/systemd/user/agent-telemetry-proxy.service"
+    native = plist.exists() if IS_MAC else unit.exists() and "mitmdump" in unit.read_text()
+    docker = not IS_MAC and shutil.which("docker") and run(
+        ["docker", "compose", "ls", "-q", "--filter", "name=agent-telemetry-proxy"], check=False).stdout.strip()
+    if not (native or docker):
         return
-    CERT_DIR.mkdir(parents=True, exist_ok=True)
-    os.chmod(CERT_DIR, 0o700)
-    PROXY_ENV.write_text(
-        "".join(f"{k}={v}\n" for k, v in tee_env(cfg).items()) +
-        f"TEE_ALLOW_HOSTS={allow_hosts_regex(hosts)}\nTEE_PORT={cfg['tee_port']}\n")
-    os.chmod(PROXY_ENV, 0o600)
-    # macOS: Docker Desktop host networking is unreliable, so run mitmdump natively (brew install mitmproxy).
-    if shutil.which("mitmdump") and (IS_MAC or not shutil.which("docker")):
-        install_native_proxy(cfg)
-        cfg["tee_runner"] = "native"
-    elif shutil.which("docker") and not IS_MAC:
-        env = dict(os.environ, PROXY_ENV=str(PROXY_ENV), CERT_DIR=str(CERT_DIR),
-                   UID_GID=f"{os.getuid()}:{os.getgid()}", TEE_PORT=str(cfg["tee_port"]))
-        run(["docker", "compose", "-f", str(REPO / "proxy/docker-compose.yml"), "up", "-d"], env=env)
-        cfg["tee_runner"] = "docker"
+    if dry:
+        say("  would remove the mitmproxy runner, replaced by the gateway's proxy command (docs/proxy.md)")
+        return
+    if docker:
+        run(["docker", "compose", "-p", "agent-telemetry-proxy", "down"], check=False)
+    elif IS_MAC:
+        run(["launchctl", "unload", str(plist)], check=False)
+        plist.unlink(missing_ok=True)
     else:
-        raise SystemExit("Tee proxy needs mitmproxy (macOS: brew install mitmproxy) or, on Linux, docker.")
-    for _ in range(60):
-        if (CERT_DIR / "mitmproxy-ca-cert.pem").exists() and port_open(cfg["tee_port"]):
-            break
-        time.sleep(1)
-    else:
-        raise SystemExit(f"Tee proxy is not listening on 127.0.0.1:{cfg['tee_port']}; check its logs.")
-    say(f"  tee proxy: 127.0.0.1:{cfg['tee_port']} ({cfg['tee_runner']}), decrypts only {', '.join(hosts)}")
+        env = dict(os.environ)
+        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
+        run(["systemctl", "--user", "disable", "--now", unit.name], check=False, env=env)
+        unit.unlink(missing_ok=True)
+    PROXY_ENV.unlink(missing_ok=True)
+    say("  mitmproxy runner removed; the gateway's proxy command replaces it, see docs/proxy.md")
 
 
 def port_open(port):
@@ -355,60 +331,6 @@ def port_open(port):
             return True
     except OSError:
         return False
-
-
-def install_native_proxy(cfg):
-    mitm = shutil.which("mitmdump")
-    args = [mitm, "--listen-host", "127.0.0.1", "--listen-port", str(cfg["tee_port"]), "--set", f"confdir={CERT_DIR}",
-            "--set", "flow_detail=0", "--allow-hosts", allow_hosts_regex(cfg["tee_hosts"]), "-s", str(launchd_copy(REPO / "proxy/tee_otlp.py") if IS_MAC else REPO / "proxy/tee_otlp.py")]
-    envs = tee_env(cfg)
-    if IS_MAC:
-        plist = HOME / f"Library/LaunchAgents/{LAUNCHD_PROXY_LABEL}.plist"
-        arr = "".join(f"<string>{a}</string>" for a in args)
-        envd = "".join(f"<key>{k}</key><string>{v}</string>" for k, v in envs.items())
-        plist.write_text(f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0"><dict>
-  <key>Label</key><string>{LAUNCHD_PROXY_LABEL}</string>
-  <key>ProgramArguments</key><array>{arr}</array>
-  <key>EnvironmentVariables</key><dict>{envd}</dict>
-  <key>KeepAlive</key><true/><key>RunAtLoad</key><true/>
-  <key>StandardOutPath</key><string>{HOME}/Library/Logs/agent-telemetry-proxy.log</string>
-  <key>StandardErrorPath</key><string>{HOME}/Library/Logs/agent-telemetry-proxy.log</string>
-</dict></plist>
-""")
-        os.chmod(plist, 0o600)
-        run(["launchctl", "unload", str(plist)], check=False)
-        run(["launchctl", "load", "-w", str(plist)])
-    else:
-        unit = HOME / ".config/systemd/user/agent-telemetry-proxy.service"
-        unit.write_text("[Unit]\nDescription=agent-telemetry tee proxy\n\n[Service]\n"
-                        f"EnvironmentFile={PROXY_ENV}\nExecStart={' '.join(args)}\nRestart=always\n\n"
-                        "[Install]\nWantedBy=default.target\n")
-        env = dict(os.environ)
-        env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-        run(["systemctl", "--user", "daemon-reload"], env=env)
-        run(["systemctl", "--user", "enable", "--now", "agent-telemetry-proxy.service"], env=env)
-        run(["systemctl", "--user", "restart", "agent-telemetry-proxy.service"], env=env)
-
-
-def remove_proxy(cfg):
-    runner = cfg.get("tee_runner")
-    if runner == "docker":
-        env = dict(os.environ, PROXY_ENV=str(PROXY_ENV), CERT_DIR=str(CERT_DIR), UID_GID="0:0")
-        run(["docker", "compose", "-f", str(REPO / "proxy/docker-compose.yml"), "down"], check=False, env=env)
-    elif runner == "native":
-        if IS_MAC:
-            plist = HOME / f"Library/LaunchAgents/{LAUNCHD_PROXY_LABEL}.plist"
-            run(["launchctl", "unload", str(plist)], check=False)
-            plist.unlink(missing_ok=True)
-        else:
-            env = dict(os.environ)
-            env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
-            run(["systemctl", "--user", "disable", "--now", "agent-telemetry-proxy.service"], check=False, env=env)
-            (HOME / ".config/systemd/user/agent-telemetry-proxy.service").unlink(missing_ok=True)
-    if runner:
-        say("  tee proxy stopped")
 
 
 # ---------------------------------------------------------------- server over ssh
@@ -751,8 +673,6 @@ def cmd_setup(a):
         "ingest_password": a.ingest_password if a.ingest_password is not None else cfg.get("ingest_password", ""),
         "device": a.device or cfg.get("device") or socket.gethostname().split(".")[0],
         "log_content": a.log_content if a.log_content is not None else cfg.get("log_content", False),
-        "tee_hosts": [h.strip() for h in a.tee_hosts.split(",") if h.strip()] if a.tee_hosts is not None else cfg.get("tee_hosts", []),
-        "tee_port": a.tee_port or cfg.get("tee_port", 3128),
         "gateway": a.gateway if a.gateway is not None else cfg.get("gateway", False),
     })
     roots = [{"agent": "claude", "path": "~/.claude/projects"}, {"agent": "codex", "path": "~/.codex/sessions"}]
@@ -775,11 +695,7 @@ def cmd_setup(a):
         os.chmod(CONF_DIR, 0o700)
         write_env_sh(cfg)
     install_relay(cfg, a.dry_run)
-    if cfg["tee_hosts"]:
-        setup_proxy(cfg, a.dry_run)
-    elif cfg.get("tee_runner"):
-        remove_proxy(cfg)
-        cfg.pop("tee_runner", None)
+    remove_mitmproxy(a.dry_run)
     if "claude" in agents:
         setup_claude(cfg, a.dry_run)
     if "codex" in agents and cfg["gateway"]:
@@ -795,7 +711,7 @@ def cmd_setup(a):
     if cfg.get("ingest_password") and not a.no_timer:
         install_timer(cfg, a.dry_run)
     if not a.dry_run:
-        write_json(CONFIG, cfg, 0o600)
+        write_json(CONFIG, {k: v for k, v in cfg.items() if k in CONFIG_KEYS}, 0o600)
         say(f"Saved {CONFIG}. New agent sessions pick up the changes; restart running ones.")
 
 
@@ -814,9 +730,6 @@ def cmd_status(_a):
         say(f"tunnel:   ssh {cfg['server_ssh']} {'up' if port_open(TUNNEL_PORTS['otlp'][0]) else 'DOWN'}; "
             f"Grafana at http://127.0.0.1:{TUNNEL_PORTS['grafana'][0]}")
     say(f"roots:    {', '.join(r['agent'] + ':' + r['path'] + (':' + r['device'] if r.get('device') else '') for r in cfg.get('roots', []))}")
-    if cfg.get("tee_hosts"):
-        up = port_open(cfg["tee_port"])
-        say(f"tee:      127.0.0.1:{cfg['tee_port']} {'up' if up else 'DOWN (Claude non-Anthropic traffic will fail)'}; hosts {', '.join(cfg['tee_hosts'])}")
 
 
 def cmd_import(a):
@@ -833,7 +746,7 @@ def cmd_uninstall(_a):
     for name in GEMINI_LIKE:
         remove_gemini_like(name)
     remove_timer()
-    remove_proxy(cfg)
+    remove_mitmproxy(False)
     remove_relay()
     remove_tunnel()
     say(f"Done. Config kept in {CONF_DIR} (delete it to forget the server and token).")
@@ -854,10 +767,8 @@ def main():
                    help="include prompt text and tool details in OTel data")
     s.add_argument("--no-log-content", dest="log_content", action="store_false")
     s.add_argument("--gateway", dest="gateway", action="store_true", default=None,
-                   help="leave Claude Code and Codex OTLP settings to the Go gateway (keeps relay, tunnel, importer, tee)")
+                   help="leave Claude Code and Codex OTLP settings to the Go gateway (keeps relay, tunnel, importer)")
     s.add_argument("--no-gateway", dest="gateway", action="store_false")
-    s.add_argument("--tee-hosts", help="comma list of telemetry hosts to copy via the local tee proxy ('' to disable)")
-    s.add_argument("--tee-port", type=int)
     s.add_argument("--extra-root", action="append", metavar="AGENT:PATH[:DEVICE]",
                    help="extra transcript folder to ship, e.g. claude:/backup/.claude/projects:laptop")
     s.add_argument("--no-timer", action="store_true", help="do not install the importer timer")

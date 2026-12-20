@@ -59,7 +59,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@v10.4.2
       - name: Compile the client with the oldest supported Python
-        run: uv run --no-project --python 3.9 python -m py_compile client/agent-telemetry client/import_transcripts.py client/proxy/tee_otlp.py scripts/*.py
+        run: uv run --no-project --python 3.9 python -m py_compile client/agent-telemetry client/import_transcripts.py scripts/*.py
 
   e2e:
     runs-on: ubuntu-latest

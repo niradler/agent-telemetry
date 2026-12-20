@@ -10,14 +10,14 @@ prompt or a local script.
 2. If the server is reachable over ssh (the usual case), run setup with the server's ssh alias. Secrets are read from
    the server and never shown:
    `client/agent-telemetry setup --server-ssh HOST --server-dir PATH/TO/server --tunnel --device NAME`
-   plus `--tee-hosts ...` if an organization pins the agent's telemetry (see `docs/tee-proxy.md`).
+   If an organization pins the agent's telemetry, add `proxy.hosts` to the gateway config (see `docs/proxy.md`).
 3. Prove it works, using the checks in your platform page: `status`, a fresh agent session's spans and metrics on the
    server with `host.name = NAME`, fresh transcript rows with `host = NAME`.
 
 ## Rules
 
 - **No private data in git:** no tokens, passwords, hostnames of a specific organization, personal paths, emails.
-  Org-specific values (tee hosts, ssh aliases, server paths) are command-line inputs; they end up only in
+  Org-specific values (proxy hosts, ssh aliases, server paths) are command-line inputs; they end up only in
   `~/.config/agent-telemetry/config.json` on the device. Run `git diff --cached` and look before every commit.
 - **Never print secrets** to chat or logs. Read them into variables, check lengths only.
 - **OS-specific behaviour goes in code paths keyed on the platform** (`IS_MAC` in `client/agent-telemetry`) and is
@@ -34,10 +34,9 @@ prompt or a local script.
 | Path | What |
 |---|---|
 | `cmd/agent-telemetry/` | Go gateway CLI entry point |
-| `internal/` | Go gateway packages: config, pipeline (privacy filter), gateway (receiver, queue), sink, history, agentconfig, service |
+| `internal/` | Go gateway packages: config, pipeline (privacy filter), gateway (receiver, queue), proxy (HTTPS proxy for pinned telemetry), sink, history, agentconfig, service |
 | `e2e/` | live end-to-end test against a running server (`make e2e`) |
 | `server/` | Docker stack, schema, migrations, Grafana provisioning |
 | `client/agent-telemetry` | device CLI: setup, status, import, uninstall |
 | `client/import_transcripts.py` | transcript shipper |
-| `client/proxy/` | tee proxy addon (and a Linux Docker runner) |
 | `docs/platforms/` | per-OS notes: prerequisites, services used, checks, known issues |

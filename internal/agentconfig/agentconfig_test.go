@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/niradler/agent-telemetry/internal/config"
+	"github.com/niradler/agent-telemetry/internal/proxy"
 )
 
 func testConfig() config.Config {
@@ -59,10 +60,10 @@ func TestApplyRefusesForeignSettings(t *testing.T) {
 	if _, err := patchCodex([]byte("[otel]\n"), "", ""); err == nil {
 		t.Error("overwrote an existing Codex otel table")
 	}
-	if _, err := patchClaude([]byte(`{"env":{"OTEL_EXPORTER_OTLP_HEADERS":"foreign"}}`), "", ""); err == nil {
+	if _, err := patchClaude([]byte(`{"env":{"OTEL_EXPORTER_OTLP_HEADERS":"foreign"}}`), "", "", proxyEnv{}); err == nil {
 		t.Error("overwrote existing Claude headers")
 	}
-	if _, err := patchClaude([]byte(`{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:14319"}}`), "http://127.0.0.1:14320/claude", "k"); err == nil {
+	if _, err := patchClaude([]byte(`{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:14319"}}`), "http://127.0.0.1:14320/claude", "k", proxyEnv{}); err == nil {
 		t.Error("overwrote an existing Claude endpoint")
 	}
 }
@@ -79,5 +80,53 @@ func TestApplyRefusesChangedSettings(t *testing.T) {
 	}
 	if err := Configure(cfg, dir, Restore, io.Discard); err == nil {
 		t.Fatal("restore replaced settings edited after apply")
+	}
+}
+
+func TestApplyManagesProxySettings(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", dir)
+	settings := filepath.Join(dir, "settings.json")
+	if err := os.WriteFile(settings, []byte(`{"env":{"HTTPS_PROXY":"http://127.0.0.1:3128","NODE_EXTRA_CA_CERTS":"/old/mitmproxy-ca-cert.pem"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Config{Port: config.DefaultPort, Agents: []config.Agent{config.Claude}, Proxy: config.Proxy{Port: 3129, Hosts: []string{"otlp.example.com"}}}
+	if err := Configure(cfg, dir, Apply, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	env := func() map[string]string {
+		var s struct{ Env map[string]string }
+		data, _ := os.ReadFile(settings)
+		if err := json.Unmarshal(data, &s); err != nil {
+			t.Fatal(err)
+		}
+		return s.Env
+	}
+	got := env()
+	if got["HTTPS_PROXY"] != "http://127.0.0.1:3129" || got["NODE_EXTRA_CA_CERTS"] != proxy.CAPath(dir) || got["NO_PROXY"] != noProxy {
+		t.Fatalf("proxy env not written: %v", got)
+	}
+	if _, err := os.Stat(proxy.CAPath(dir)); err != nil {
+		t.Fatalf("apply did not create the CA: %v", err)
+	}
+	cfg.Proxy = config.Proxy{}
+	if err := Configure(cfg, dir, Apply, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"HTTPS_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS"} {
+		if v, ok := env()[k]; ok {
+			t.Errorf("%s kept after proxy removed: %q", k, v)
+		}
+	}
+	foreign := map[string]string{
+		"remote proxy": `{"env":{"HTTPS_PROXY":"http://proxy.example.com:8080"}}`,
+		"other CA":     `{"env":{"NODE_EXTRA_CA_CERTS":"/etc/company-ca.pem"}}`,
+	}
+	for name, body := range foreign {
+		t.Run(name, func(t *testing.T) {
+			if _, err := patchClaude([]byte(body), "http://127.0.0.1:14320/claude", "k", proxyEnv{url: "http://127.0.0.1:3128", ca: "/ca.pem"}); err == nil {
+				t.Fatal("overwrote foreign proxy settings")
+			}
+		})
 	}
 }

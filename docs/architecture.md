@@ -24,7 +24,6 @@ ClickHouse users:
 | `client/import_transcripts.py` | reads transcript folders, sends rows tagged with the device name; incremental and idempotent |
 | importer timer | systemd user timer (Linux) or launchd agent (macOS), every 5 minutes |
 | local relay | `otelcol-contrib` on 127.0.0.1:14319 (launchd or systemd). Agents send here; it forwards to the server with the token and queues on disk while the server is down |
-| `client/proxy/` | optional tee proxy (mitmproxy), see [tee-proxy.md](tee-proxy.md) |
 
 ## Two data paths
 

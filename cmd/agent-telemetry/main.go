@@ -19,6 +19,7 @@ import (
 	"github.com/niradler/agent-telemetry/internal/config"
 	"github.com/niradler/agent-telemetry/internal/gateway"
 	"github.com/niradler/agent-telemetry/internal/history"
+	"github.com/niradler/agent-telemetry/internal/proxy"
 	"github.com/niradler/agent-telemetry/internal/service"
 	"github.com/niradler/agent-telemetry/internal/state"
 )
@@ -35,10 +36,11 @@ Commands:
   apply [--dry-run]        point Claude Code and Codex at the gateway
   restore [--dry-run]      put back the agent settings saved by apply
   serve                    run the gateway in the foreground
-  status                   print queue and delivery counters as JSON
+  proxy                    run the HTTPS proxy that copies telemetry sent to proxy.hosts
+  status                   print queue and delivery counters as JSON, and check the proxy
   report                   print local history and live batch summaries
   history --to a,b [--details] [--before TIME]  import existing sessions: OTLP routes get OTel events, database routes get session tables
-  install | uninstall      start the gateway at login, or stop doing so
+  install | uninstall      start the gateway (and the proxy) at login, or stop doing so
   opencode [-- args...]    run OpenCode with telemetry routed to the gateway
   version                  print the version
 `
@@ -117,7 +119,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 	case "init":
 		return initConfig(opts.path, stdin, stdout)
 	case "uninstall":
-		return service.Run(service.Uninstall, opts.path)
+		return service.Run(service.Uninstall, opts.path, false)
 	}
 	cfg, err := config.Load(opts.path)
 	if err != nil {
@@ -134,13 +136,22 @@ func dispatch(ctx context.Context, command string, cfg config.Config, opts optio
 	case "opencode":
 		return agentconfig.LaunchOpenCode(ctx, cfg, opts.dir, opts.args)
 	case "status":
-		return gateway.Status(ctx, cfg, opts.dir, opts.stdout)
+		if err := gateway.Status(ctx, cfg, opts.dir, opts.stdout); err != nil || !cfg.Proxy.Enabled() {
+			return err
+		}
+		if err := proxy.Check(ctx, cfg); err != nil {
+			return err
+		}
+		fmt.Fprintf(os.Stderr, "proxy: %s up, copying %s\n", proxy.Address(cfg), strings.Join(cfg.Proxy.Hosts, ", "))
+		return nil
 	case "report":
 		return gateway.Report(ctx, cfg, opts.dir, opts.stdout)
 	case "install":
-		return service.Run(service.Install, opts.path)
+		return service.Run(service.Install, opts.path, cfg.Proxy.Enabled())
 	case "serve":
 		return locked(opts.dir, func() error { return gateway.Serve(cfg, opts.dir) })
+	case "proxy":
+		return proxy.Serve(cfg, opts.dir)
 	case "history":
 		importHistory := func() error {
 			return history.Import(ctx, cfg, opts.dir, opts.targets, opts.before, opts.dry, opts.details, opts.stdout)

@@ -17,7 +17,7 @@ vuln:
 	go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 
 python:
-	uv run --no-project --python 3.9 python -m py_compile client/agent-telemetry client/import_transcripts.py client/proxy/tee_otlp.py scripts/*.py
+	uv run --no-project --python 3.9 python -m py_compile client/agent-telemetry client/import_transcripts.py scripts/*.py
 
 e2e:
 	go test -count=1 -v -timeout 10m ./e2e/
