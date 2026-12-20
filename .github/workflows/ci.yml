@@ -1,0 +1,90 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      CGO_ENABLED: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: WinLibs UCRT GCC for DuckDB
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          WINLIBS: https://github.com/brechtsanders/winlibs_mingw/releases/download/16.2.0posix-23.1.3-14.0.0-ucrt-r3/winlibs-x86_64-posix-seh-gcc-16.2.0-mingw-w64ucrt-14.0.0-r3.zip
+        run: |
+          Invoke-WebRequest "$env:WINLIBS" -OutFile winlibs.zip
+          Invoke-WebRequest "$env:WINLIBS.sha256" -OutFile winlibs.sha256
+          $want = ((Get-Content winlibs.sha256 -Raw).Trim() -split '\s+')[0]
+          $got = (Get-FileHash winlibs.zip -Algorithm SHA256).Hash
+          if ($got -ne $want.ToUpper()) { throw "WinLibs checksum mismatch" }
+          Expand-Archive winlibs.zip -DestinationPath "$env:RUNNER_TEMP"
+          "$env:RUNNER_TEMP\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+      - run: go build ./...
+      - run: go test -race -count=1 ./...
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v10.0.0
+        with:
+          version: v2.16.0
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  python:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Compile the client with the oldest supported Python
+        run: uv run --no-project --python 3.9 python -m py_compile client/agent-telemetry client/import_transcripts.py client/proxy/tee_otlp.py scripts/*.py
+
+  e2e:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Start the server stack
+        working-directory: server
+        run: ./setup.sh
+      - name: Live end-to-end test
+        run: |
+          set -a; . server/.env; set +a
+          AGENT_TELEMETRY_E2E_OTLP=http://127.0.0.1:4318 \
+          AGENT_TELEMETRY_E2E_OTLP_TOKEN="$OTLP_TOKEN" \
+          AGENT_TELEMETRY_E2E_CLICKHOUSE=http://127.0.0.1:8123 \
+          AGENT_TELEMETRY_E2E_CLICKHOUSE_USER=telemetry_ro \
+          AGENT_TELEMETRY_E2E_CLICKHOUSE_PASSWORD="$CLICKHOUSE_RO_PASSWORD" \
+          AGENT_TELEMETRY_E2E_INGEST_PASSWORD="$CLICKHOUSE_INGEST_PASSWORD" \
+          make e2e
+      - name: Stack logs
+        if: failure()
+        working-directory: server
+        run: docker compose logs --no-color --tail 200

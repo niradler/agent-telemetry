@@ -8,7 +8,7 @@ Use Go 1.27.5 or newer patched Go, CGO enabled, and UCRT MinGW-w64 x64 first on 
 
 ```powershell
 go test -race ./...
-go build -ldflags "-s -w" -o agent-telemetry.exe .
+go build -ldflags "-s -w" -o agent-telemetry.exe ./cmd/agent-telemetry
 ```
 
 Use a private installation directory under LocalAppData and check the inherited ACL. Run apply under your normal user. Confirm a new session appears in report and the selected routes drain in status. For a service, verify Task Scheduler can start the installed binary at sign-in and receives required user environment variables. Installation may require additional privileges.
