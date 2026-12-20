@@ -3,7 +3,6 @@ package agentconfig
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 
@@ -47,25 +47,86 @@ func (m Mode) Preview() Mode {
 func (m Mode) dry() bool     { return m == DryRun || m == RestoreDryRun }
 func (m Mode) restore() bool { return m == Restore || m == RestoreDryRun }
 
-func patchCodex(old []byte, endpoint, key string) ([]byte, error) {
-	text := string(old)
-	if pre, tail, found := strings.Cut(text, blockBegin); found {
-		_, post, ok := strings.Cut(tail, blockEnd)
-		if !ok || strings.TrimSpace(post) != "" {
-			return nil, errors.New("edited Codex managed block, inspect before applying")
-		}
-		text = pre
+func otelOwned(v any, key string) bool {
+	m, ok := v.(map[string]any)
+	if !ok {
+		return false
 	}
-	var settings map[string]any
+	for k, x := range m {
+		if s, isString := x.(string); isString && k == "x-gateway-key" && s == key {
+			return true
+		}
+		if otelOwned(x, key) {
+			return true
+		}
+	}
+	return false
+}
+
+func otelTable(header string) bool {
+	name := strings.TrimLeft(header, "[")
+	if i := strings.Index(name, "]"); i >= 0 {
+		name = name[:i]
+	}
+	name = strings.TrimSpace(name)
+	return name == "otel" || strings.HasPrefix(name, "otel.")
+}
+
+func parseCodex(text string) (map[string]any, error) {
+	settings := map[string]any{}
 	if err := toml.Unmarshal([]byte(text), &settings); err != nil {
 		return nil, fmt.Errorf("invalid Codex TOML: %w", err)
 	}
-	if _, exists := settings["otel"]; exists {
-		return nil, errors.New("existing Codex otel configuration, refusing to overwrite")
+	return settings, nil
+}
+
+func cutOtel(text string) (string, error) {
+	original, err := parseCodex(text)
+	if err != nil {
+		return "", err
 	}
 	var b strings.Builder
-	b.WriteString(strings.TrimRight(text, "\r\n"))
-	b.WriteString("\n\n" + blockBegin + "\n[otel]\nlog_user_prompt = false\n")
+	skip := false
+	for _, line := range strings.SplitAfter(text, "\n") {
+		t := strings.TrimSpace(line)
+		if t == blockBegin || t == blockEnd {
+			continue
+		}
+		if strings.HasPrefix(t, "[") {
+			skip = otelTable(t)
+		}
+		if !skip {
+			b.WriteString(line)
+		}
+	}
+	rest, err := parseCodex(b.String())
+	if err != nil {
+		return "", err
+	}
+	delete(original, "otel")
+	if !reflect.DeepEqual(original, rest) {
+		return "", errors.New("could not separate the Codex otel tables from the rest, inspect config.toml")
+	}
+	return strings.TrimRight(b.String(), "\r\n"), nil
+}
+
+func patchCodex(old []byte, endpoint, key string) ([]byte, error) {
+	settings, err := parseCodex(string(old))
+	if err != nil {
+		return nil, err
+	}
+	if otel, exists := settings["otel"]; exists && !otelOwned(otel, key) {
+		return nil, errors.New("existing Codex otel configuration, refusing to overwrite")
+	}
+	text, err := cutOtel(string(old))
+	if err != nil {
+		return nil, err
+	}
+	var b strings.Builder
+	if text != "" {
+		b.WriteString(text + "\n\n")
+	}
+	b.WriteString(blockBegin + "\n[otel]\nlog_user_prompt = false\n")
 	exporters := []struct {
 		field  string
 		signal config.Signal
@@ -74,10 +135,25 @@ func patchCodex(old []byte, endpoint, key string) ([]byte, error) {
 		fmt.Fprintf(&b, "%s = { otlp-http = { endpoint = %q, protocol = \"binary\", headers = { \"x-gateway-key\" = %q } } }\n", e.field, endpoint+"/v1/"+string(e.signal), key)
 	}
 	b.WriteString(blockEnd + "\n")
-	if err := toml.Unmarshal([]byte(b.String()), &settings); err != nil {
+	if _, err := parseCodex(b.String()); err != nil {
 		return nil, fmt.Errorf("generated invalid Codex TOML: %w", err)
 	}
 	return []byte(b.String()), nil
+}
+
+func unpatchCodex(old []byte, key string) ([]byte, error) {
+	settings, err := parseCodex(string(old))
+	if err != nil {
+		return nil, err
+	}
+	if otel, exists := settings["otel"]; !exists || !otelOwned(otel, key) {
+		return old, nil
+	}
+	text, err := cutOtel(string(old))
+	if err != nil || text == "" {
+		return []byte(text), err
+	}
+	return []byte(text + "\n"), nil
 }
 
 type proxyEnv struct {
@@ -121,32 +197,8 @@ func patchProxy(env map[string]json.RawMessage, p proxyEnv) error {
 	return nil
 }
 
-func patchClaude(old []byte, endpoint, key string, p proxyEnv) ([]byte, error) {
-	settings := map[string]json.RawMessage{}
-	if len(old) > 0 {
-		if err := json.Unmarshal(old, &settings); err != nil || settings == nil {
-			return nil, errors.New("invalid Claude settings")
-		}
-	}
-	env := map[string]json.RawMessage{}
-	if data, ok := settings["env"]; ok {
-		if err := json.Unmarshal(data, &env); err != nil || env == nil {
-			return nil, errors.New("invalid Claude env")
-		}
-	}
-	quoted := func(s string) string { return fmt.Sprintf("%q", s) }
-	for k, v := range env {
-		if !strings.HasPrefix(k, "OTEL_EXPORTER_OTLP_") {
-			continue
-		}
-		if strings.HasSuffix(k, "ENDPOINT") && string(v) != quoted(endpoint) {
-			return nil, errors.New("existing Claude endpoint, refusing to overwrite")
-		}
-		if strings.HasSuffix(k, "HEADERS") && string(v) != quoted("x-gateway-key="+key) {
-			return nil, errors.New("existing Claude headers, refusing to overwrite")
-		}
-	}
-	managed := map[string]string{
+func claudeManaged(endpoint, key string) map[string]string {
+	return map[string]string{
 		"OTEL_EXPORTER_OTLP_ENDPOINT":         endpoint,
 		"OTEL_EXPORTER_OTLP_HEADERS":          "x-gateway-key=" + key,
 		"OTEL_EXPORTER_OTLP_PROTOCOL":         "http/protobuf",
@@ -158,13 +210,79 @@ func patchClaude(old []byte, endpoint, key string, p proxyEnv) ([]byte, error) {
 		"OTEL_LOG_USER_PROMPTS":               "0",
 		"OTEL_LOG_TOOL_DETAILS":               "0",
 	}
-	for k, v := range managed {
+}
+
+func claudeSettings(data []byte) (map[string]json.RawMessage, map[string]json.RawMessage, error) {
+	settings := map[string]json.RawMessage{}
+	if len(data) > 0 {
+		if err := json.Unmarshal(data, &settings); err != nil || settings == nil {
+			return nil, nil, errors.New("invalid Claude settings")
+		}
+	}
+	env := map[string]json.RawMessage{}
+	if raw, ok := settings["env"]; ok {
+		if err := json.Unmarshal(raw, &env); err != nil || env == nil {
+			return nil, nil, errors.New("invalid Claude env")
+		}
+	}
+	return settings, env, nil
+}
+
+func claudeOwned(env map[string]json.RawMessage, key string) bool {
+	return string(env["OTEL_EXPORTER_OTLP_HEADERS"]) == fmt.Sprintf("%q", "x-gateway-key="+key)
+}
+
+func patchClaude(old []byte, endpoint, key string, p proxyEnv) ([]byte, error) {
+	settings, env, err := claudeSettings(old)
+	if err != nil {
+		return nil, err
+	}
+	if !claudeOwned(env, key) {
+		for _, k := range []string{"OTEL_EXPORTER_OTLP_ENDPOINT", "OTEL_EXPORTER_OTLP_HEADERS"} {
+			if _, ok := env[k]; ok {
+				return nil, fmt.Errorf("existing Claude %s, refusing to overwrite", k)
+			}
+		}
+	}
+	for k, v := range claudeManaged(endpoint, key) {
 		env[k], _ = json.Marshal(v)
 	}
 	if err := patchProxy(env, p); err != nil {
 		return nil, err
 	}
 	settings["env"], _ = json.Marshal(env)
+	return json.MarshalIndent(settings, "", "  ")
+}
+
+func unpatchClaude(old, backup []byte, key string, p proxyEnv) ([]byte, error) {
+	settings, env, err := claudeSettings(old)
+	if err != nil {
+		return nil, err
+	}
+	if !claudeOwned(env, key) {
+		return old, nil
+	}
+	before, prior, err := claudeSettings(backup)
+	if err != nil {
+		return nil, fmt.Errorf("backup: %w", err)
+	}
+	for k := range claudeManaged("", "") {
+		if v, ok := prior[k]; ok {
+			env[k] = v
+		} else {
+			delete(env, k)
+		}
+	}
+	if string(env["NODE_EXTRA_CA_CERTS"]) == fmt.Sprintf("%q", p.ca) {
+		delete(env, "HTTPS_PROXY")
+		delete(env, "NO_PROXY")
+		delete(env, "NODE_EXTRA_CA_CERTS")
+	}
+	if _, had := before["env"]; len(env) == 0 && !had {
+		delete(settings, "env")
+	} else {
+		settings["env"], _ = json.Marshal(env)
+	}
 	return json.MarshalIndent(settings, "", "  ")
 }
 
@@ -184,8 +302,6 @@ func settingsPath(agent config.Agent, home string) string {
 	}
 	return filepath.Join(base, file)
 }
-
-func digest(b []byte) []byte { return fmt.Appendf(nil, "%x", sha256.Sum256(b)) }
 
 func receiverKey(dir string, mode Mode) (string, error) {
 	if mode == Apply {
@@ -250,31 +366,24 @@ func Configure(cfg config.Config, dir string, mode Mode, w io.Writer) error {
 func plan(cfg config.Config, agent config.Agent, home, key string, mode Mode, p proxyEnv) ([]edit, error) {
 	path := settingsPath(agent, home)
 	backup := path + ".gateway.bak"
-	stamp := path + ".gateway.sha256"
 	old, err := state.ReadOptional(path)
 	if err != nil {
 		return nil, err
 	}
-	previous, err := state.ReadOptional(stamp)
-	if err != nil {
-		return nil, err
-	}
-	if previous != nil && !bytes.Equal(previous, digest(old)) {
-		return nil, fmt.Errorf("%s changed since the last apply, review it and %s before replacing", path, backup)
-	}
+	endpoint := fmt.Sprintf("http://127.0.0.1:%d/%s", cfg.Port, agent)
 	var next []byte
 	switch {
-	case mode.restore() && previous == nil:
-		return nil, errors.New("no managed backup to restore")
-	case mode.restore():
-		next, err = os.ReadFile(backup)
-		if err != nil {
-			return nil, fmt.Errorf("read backup: %w", err)
+	case mode.restore() && agent == config.Claude:
+		var prior []byte
+		if prior, err = state.ReadOptional(backup); err == nil {
+			next, err = unpatchClaude(old, prior, key, p)
 		}
+	case mode.restore():
+		next, err = unpatchCodex(old, key)
 	case agent == config.Claude:
-		next, err = patchClaude(old, fmt.Sprintf("http://127.0.0.1:%d/%s", cfg.Port, agent), key, p)
+		next, err = patchClaude(old, endpoint, key, p)
 	default:
-		next, err = patchCodex(old, fmt.Sprintf("http://127.0.0.1:%d/%s", cfg.Port, agent), key)
+		next, err = patchCodex(old, endpoint, key)
 	}
 	if err != nil {
 		return nil, err
@@ -283,21 +392,20 @@ func plan(cfg config.Config, agent config.Agent, home, key string, mode Mode, p 
 		return nil, nil
 	}
 	var edits []edit
-	if previous == nil {
+	if !mode.restore() {
 		existing, err := state.ReadOptional(backup)
 		if err != nil {
 			return nil, err
 		}
-		if existing != nil {
-			return nil, fmt.Errorf("unexpected existing backup %s", backup)
+		if existing == nil {
+			original := old
+			if len(original) == 0 && agent == config.Claude {
+				original = []byte("{}")
+			}
+			edits = append(edits, edit{backup, nil, original})
 		}
-		original := old
-		if len(original) == 0 && agent == config.Claude {
-			original = []byte("{}")
-		}
-		edits = append(edits, edit{backup, nil, original})
 	}
-	return append(edits, edit{path, old, next}, edit{stamp, previous, digest(next)}), nil
+	return append(edits, edit{path, old, next}), nil
 }
 
 func LaunchOpenCode(ctx context.Context, cfg config.Config, dir string, args []string) error {

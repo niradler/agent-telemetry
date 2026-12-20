@@ -54,7 +54,7 @@ Already have sessions on disk? Import their counters once: `agent-telemetry hist
 - **Routes.** SQLite for live SQL, DuckDB for analytics, OTLP/HTTP for any collector, direct ClickHouse. Each route can select agents, signals and named events, and add or redact attributes.
 - **History import.** Claude Code projects, Codex sessions and OpenCode's database become usage rows (tokens, tools, prompts) with hashed session ids and no conversation text.
 - **Login service.** `install` registers a macOS LaunchAgent, a Linux systemd user unit or a Windows logon task.
-- **Reversible agent config.** `apply` backs up and fingerprints each agent file; `restore` puts it back and refuses if it changed since.
+- **Reversible agent config.** `apply` changes only the keys it owns, marked by its receiver key; `restore` removes them and keeps every other change, including the agents' own.
 
 Configuration reference: [docs/gateway.md](docs/gateway.md) · [local example](examples/local.json) · [hybrid example](examples/hybrid.json) · [JSON Schema](examples/schema.json) · [storage choices](docs/storage.md)
 
