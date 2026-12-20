@@ -356,7 +356,7 @@ func Collect(ctx context.Context, agents []config.Agent) (Scan, error) {
 				if err != nil {
 					return fmt.Errorf("walk %s: %w", dir, err)
 				}
-				if item.Type().IsRegular() && strings.HasSuffix(item.Name(), ".jsonl") {
+				if item.Type().IsRegular() && strings.HasSuffix(item.Name(), ".jsonl") && !strings.HasPrefix(item.Name(), "._") {
 					return s.parse(p, a)
 				}
 				return nil
