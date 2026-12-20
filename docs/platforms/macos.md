@@ -6,7 +6,7 @@ restart, a relay outage and history import, with the gateway forwarding to the P
 JSON config outside `~/Documents`:
 
 ```bash
-go build -trimpath -ldflags="-s -w" -o ~/.config/agent-telemetry/bin/agent-telemetry-gateway .
+go build -trimpath -ldflags="-s -w" -o ~/.config/agent-telemetry/bin/agent-telemetry-gateway ./cmd/agent-telemetry
 ```
 
 ## Python client prerequisites

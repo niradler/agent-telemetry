@@ -70,7 +70,7 @@ Point a gateway route at the collector with `OTLP_TOKEN` from `server/.env` (see
 
 ### Python client (tunnels and full transcripts)
 
-`client/agent-telemetry` is the original device CLI. It manages an ssh tunnel to the server, a local relay with a disk queue, a transcript shipper for full session text (Claude Code, Codex, Gemini CLI, Qwen Code) and an optional tee proxy. It can run next to the Go gateway on the same device, as long as only one of them configures each agent. See [docs/client.md](docs/client.md) and, for agents setting up a device, [AGENTS.md](AGENTS.md).
+`client/agent-telemetry` is the original device CLI. It manages an ssh tunnel to the server, a local relay with a disk queue, a transcript shipper for full session text (Claude Code, Codex, Gemini CLI, Qwen Code) and an optional tee proxy. It can run next to the Go gateway on the same device: `setup --gateway` leaves agent OTLP settings to the gateway and keeps the relay, tunnel, transcripts and tee ([details](docs/client.md#with-the-go-gateway)). See [docs/client.md](docs/client.md) and, for agents setting up a device, [AGENTS.md](AGENTS.md).
 
 ### Docs
 
