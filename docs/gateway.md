@@ -25,6 +25,22 @@ Run `agent-telemetry status --json` for queue bytes, pending batches, failed att
 
 ## Import existing sessions
 
+`history --to <route>` writes to each named route in that route's own format:
+
+| Route type | Receives |
+|---|---|
+| otlp | The agents' own OTel events (`user_prompt`, `api_request`, `tool_result`, `skill_activated`, `compaction`, Codex `codex.*`), filtered like live data, for sessions that ended before live export started. They land in `otel.*` next to live data and carry `telemetry.source = history` |
+| sqlite, duckdb, clickhouse | Session tables (`history_events`, and with `--details` `history_observations`) for data OTel does not carry: folders, shell command classes, skill file references |
+
+The gateway records when it first received live data from each agent in `.gateway/live-since.json`. OTel backfill skips any session that ended at or after that time, so no session is counted twice. A gateway installed before this file existed has no record: pass the first live time yourself, for example `--before 2026-12-19T10:20:55Z`, found with `SELECT min(Timestamp) FROM otel.otel_logs WHERE ResourceAttributes['host.name'] = '<device>'`. Sessions already sent are listed in `.gateway/history-sent.json` and are not sent again. OpenCode history has no OTel mapping and goes to the session tables only.
+
+```sh
+agent-telemetry history --to server --dry-run
+agent-telemetry history --to server
+```
+
+### Session tables
+
 Run this once before starting the gateway, or stop it first. Preview reads selected agents locally. Writing requires explicit database names. For the [local example](../examples/local.json) use
 
 ```sh
@@ -46,10 +62,11 @@ Open **Coding agents · Session history** in Grafana. The dashboard uses agents.
 
 For [local Grafana with DuckDB](../server/duckdb/README.md), use the local profile. For central Grafana, apply the current ClickHouse schema and ingest grants, then run `agent-telemetry history --config history.json --details --to archive`. Preview with `--dry-run`. The default history import omits observations. The optional flag adds project basenames, skill and tool names, classified commands, request sizes and recorded outcomes to `history_observations`. Labels may reveal private information. Only select trusted destinations. Omitting the flag later leaves previous observations intact.
 
-- **Coding agents** combines history and transcripts, preferring raw transcripts when both cover the same session. Cache read share divides reads by reads plus writes plus uncached input. OpenCode credits session counters to the session start.
-- **Agent operations** separates tool calls, MCP completions and skill file references. Missing outcomes are excluded from failure rates. Timing uses positive durations only. Context pressure uses request input and a reported limit when available. MCP server and method detail requires explicit Claude or Codex MCP events. OpenCode tool names appear under agent tools.
+- **Coding agents** (`/d/agents`) filters by agent and device and reads only `otel.otel_logs` and the OTel span views: sessions, prompts, requests, tokens, cache share, cost, tool, MCP and skill counts, latency. Backfilled history appears in it once sent to an OTLP route. Cache read share divides reads by reads plus writes plus uncached input.
+- **Agent operations** reads only `otel.otel_logs`: MCP servers and tools, agent tools, skill activations, context pressure and long sessions. Missing outcomes are excluded from failure rates. Timing uses positive durations only. Claude MCP names come from `mcp_server.name` and `mcp_tool.name`, or from `tool_parameters` on data that bypassed the gateway.
 - **Work patterns** counts distinct five-minute intervals with activity. Quiet hours describe recorded activity only. Estimated active time sums gaps up to five minutes within each session. Overlapping sessions can contribute simultaneously. Commands classify the leading executable from a fixed list. Skill file sizes come from the current installation and don't measure tokens or runtime. A file reference alone cannot confirm invocation.
 - **Session history** summarizes the imported records. Reimport after changing versions. ClickHouse writes events and observations in separate batches. Retry a failed import to complete both. Embedded stores commit both in one transaction.
+- **Coding agents · Session import** (`/d/agent-sessions`) holds the transcript and session-table panels that used to sit in Coding agents: data only the import has, such as working folders and classified commands. The local DuckDB profile keeps these session layouts as Coding agents and Agent operations.
 
 The importer scans Claude projects, Codex sessions and archived_sessions, and OpenCode's SQLite message and session tables in read-only mode. It honors CLAUDE_CONFIG_DIR, CODEX_HOME and XDG_DATA_HOME. Newer OpenCode session rows take precedence over overlapping legacy rows. Select only unfiltered database routes. The agents restriction on each destination applies. Named event and signal filters target live telemetry and cannot be translated to these historical records.
 
@@ -71,7 +88,8 @@ All commands accept `--config file.json`. Relative storage paths resolve beside 
 | events | Exact OTLP names across signals. Logs use eventName or event.name/event_name. Spans and metrics use name. Omit for all |
 | attributes | String metadata under custom.*. Use literals or `${env:TEAM_NAME}` for non-sensitive labels. Never reference credentials |
 | rules | Optional agent and event matches. add attaches custom attributes to records or metric data points |
-| keep, redact | Extra allowed scalar attribute keys and denied keys. Redaction takes priority. Use custom.team to suppress that label |
+| keep, redact | Keys to bring back from the sensitive default, and keys to drop. Redaction takes priority. Use custom.team to suppress that label |
+| pii | Value filters: `off` disables built-ins (email, ip, home, token), `patterns` adds named regular expressions. See [Choose what is sent](customize.md) |
 | destinations | Up to 16 unique named routes. Each may restrict agents, signals and events and add attributes or redact more fields |
 
 Local types are sqlite and duckdb with path and retentionDays (30 by default, swept on writes approximately hourly). OTLP sends binary OTLP/HTTP to endpoint plus /v1/logs, /v1/traces and /v1/metrics with an optional bearer token from tokenEnv. Use TLS except on loopback. For Datadog, use an OTLP-enabled local Datadog Agent or configure a Collector exporter. Vendor-specific protocols have not been tested.
@@ -82,7 +100,7 @@ Direct clickhouse uses HTTP endpoint, user and passwordEnv. It writes sanitized 
 
 The Go client accepts authenticated loopback OTLP/HTTP JSON and protobuf including gzip. The receiver key is stored in .gateway and managed agent config. Do not share those files. Limit access to the current user. A local unattended service should run with a private home. Do not expose the port remotely.
 
-The gateway discards log bodies, span events, links, status messages, exemplars and incoming resource/scope metadata. It keeps names, IDs, timestamps, numeric measurements and a [scalar attribute allowlist](../internal/pipeline/pipeline.go). Names and permitted attributes may identify a session or leak application data. Review new emitters and custom labels before forwarding. This is not a general-purpose secret detector. Full transcripts are outside this pipeline. The legacy Python importer remains a separate sensitive-data opt-in workflow with its own credentials and retention.
+The gateway discards log bodies, span events, links, status messages, exemplars and incoming resource/scope metadata. It keeps scalar attributes except content-like names (prompt, input, output, arguments, command, path, url, error and similar) and identity fields, and scrubs emails, IPs, home paths and tokens from the values and span names it keeps. [Choose what is sent](customize.md) lists the rule and how to keep or remove more. Kept attributes may still identify a session or leak application data. Review new emitters and custom labels before forwarding. This is not a general-purpose secret detector. Full transcripts are outside this pipeline. The legacy Python importer remains a separate sensitive-data opt-in workflow with its own credentials and retention.
 
 A 200 acknowledges filtering and a durable SQLite transaction for every selected route. Independent workers retry failures with backoff. A restart resumes delivery. A crash after upstream acceptance can duplicate an export. Local tables deduplicate by batch ID. Use FINAL on direct ClickHouse reads. OTLP partial rejection retains the entire batch, so accepted records may be replayed. Failed batches retry indefinitely, including invalid credentials. Inspect status and the bounded .gateway/gateway.log. Restore the original target to drain inactive routes. New filters do not change previously queued data.
 

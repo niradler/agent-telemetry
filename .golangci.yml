@@ -94,6 +94,9 @@ linters:
       - path: internal/history/
         linters: [gosec]
         text: "G202|G117"
+      - path: internal/config/config.go
+        linters: [gosec]
+        text: "G101"
       - path: _test\.go
         linters:
           - funlen

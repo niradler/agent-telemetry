@@ -23,6 +23,10 @@ func LogPath(dir string) string { return filepath.Join(dir, "gateway.log") }
 
 func LockPath(dir string) string { return filepath.Join(dir, "gateway.lock") }
 
+func LiveSincePath(dir string) string { return filepath.Join(dir, "live-since.json") }
+
+func HistorySentPath(dir string) string { return filepath.Join(dir, "history-sent.json") }
+
 func keyPath(dir string) string { return filepath.Join(dir, "receiver.key") }
 
 func WriteFile(path string, body []byte) error {

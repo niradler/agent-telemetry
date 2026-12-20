@@ -7,12 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/niradler/agent-telemetry/internal/state"
 )
@@ -72,6 +74,7 @@ type Config struct {
 	Keep         []string          `json:"keep,omitempty"`
 	Redact       []string          `json:"redact,omitempty"`
 	Rules        []Rule            `json:"rules,omitempty"`
+	PII          PII               `json:"pii,omitzero"`
 	BufferMiB    int               `json:"bufferMiB,omitempty"`
 	Destinations []Destination     `json:"destinations"`
 }
@@ -104,6 +107,76 @@ var (
 )
 
 func IsSecretKey(key string) bool { return secretKey.MatchString(key) }
+
+type PII struct {
+	Off      []string          `json:"off,omitempty"`
+	Patterns map[string]string `json:"patterns,omitempty"`
+}
+
+var BuiltinPII = map[string]string{
+	"email": `[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`,
+	"ip":    `\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-fA-F]{1,4}:){7}[0-9a-fA-F]{1,4}\b|\b[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*::[0-9a-fA-F]{1,4}(?::[0-9a-fA-F]{1,4})*\b`,
+	"home":  `(?:/Users|/home)/[^/\s"']+|[A-Za-z]:\\Users\\[^\\\s"']+`,
+	"token": `\b(?:sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|xox[abprs]-[A-Za-z0-9-]{10,}|AKIA[0-9A-Z]{16}|github_pat_\w{20,}|sk_(?:live|test)_\w{16,}|glpat-[\w-]{20,}|AIza[\w-]{35}|npm_\w{36}|Bearer\s+\S{16,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,})|-----BEGIN [A-Z ]*PRIVATE KEY-----`,
+}
+
+type Scrubber struct {
+	Name string
+	Re   *regexp.Regexp
+}
+
+var scrubbers sync.Map
+
+func (p PII) Scrubbers() ([]Scrubber, error) {
+	raw, err := json.Marshal(p)
+	if err != nil {
+		return nil, err
+	}
+	key := string(raw)
+	if v, ok := scrubbers.Load(key); ok {
+		if s, ok := v.([]Scrubber); ok {
+			return s, nil
+		}
+	}
+	all := map[string]string{}
+	for name, re := range BuiltinPII {
+		if !slices.Contains(p.Off, name) {
+			all[name] = re
+		}
+	}
+	maps.Copy(all, p.Patterns)
+	out := []Scrubber{}
+	for _, name := range slices.Sorted(maps.Keys(all)) {
+		re, err := regexp.Compile(all[name])
+		if err != nil {
+			return nil, fmt.Errorf("pii pattern %q: %w", name, err)
+		}
+		if re.MatchString("") {
+			return nil, fmt.Errorf("pii pattern %q matches empty text", name)
+		}
+		out = append(out, Scrubber{Name: name, Re: re})
+	}
+	scrubbers.Store(key, out)
+	return out, nil
+}
+
+func (p PII) validate() error {
+	for _, name := range p.Off {
+		if _, ok := BuiltinPII[name]; !ok {
+			return fmt.Errorf("pii.off: unknown built-in %q", name)
+		}
+	}
+	if len(p.Patterns) > 64 {
+		return errors.New("pii.patterns must hold at most 64 patterns")
+	}
+	for name := range p.Patterns {
+		if !identifier.MatchString(name) {
+			return fmt.Errorf("pii.patterns: invalid name %q", name)
+		}
+	}
+	_, err := p.Scrubbers()
+	return err
+}
 
 func Matches[T comparable](list []T, value T) bool {
 	return list == nil || slices.Contains(list, value)
@@ -211,7 +284,7 @@ func (c *Config) validate(path string) error {
 	case len(c.Rules) > 64 || len(c.Attributes) > 64 || len(c.Keep) > 256:
 		return errors.New("too many enrichment rules or fields")
 	}
-	if err := c.resolveAttributes(c.Attributes); err != nil {
+	if err := errors.Join(c.resolveAttributes(c.Attributes), c.PII.validate()); err != nil {
 		return err
 	}
 	for _, r := range c.Rules {

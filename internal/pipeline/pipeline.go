@@ -5,8 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
-	"strings"
 
 	"go.opentelemetry.io/collector/pdata/plog/plogotlp"
 	"go.opentelemetry.io/collector/pdata/pmetric/pmetricotlp"
@@ -49,7 +49,9 @@ func Decode(signal config.Signal, body []byte, isJSON bool) ([]byte, error) {
 	return req.MarshalJSON()
 }
 
-var safeKeys = strings.Fields("event.name event_name session.id session_id conversation.id model model_name gen_ai.request.model gen_ai.response.model gen_ai.usage.input_tokens gen_ai.usage.output_tokens input_tokens output_tokens cache_read_tokens cache_creation_tokens cost_usd duration_ms ttft_ms success error_class tool_name type status status_code result token_type operation agent.version service.version")
+var identityName = regexp.MustCompile(`(?i)^(user|enduser|organization)\.|(^|[._])account_(id|uuid)$`)
+
+var sensitiveName = regexp.MustCompile(`(?i)(^|[._])(prompt|prompts|completion|messages|instructions|input|output|response|result|args|arguments|parameters|text|content|command|body|message|error|toolcalls|tool_calls|object|reasoning|value|values|context|preview|reason|origin|query|url|url\.full|address|path|cwd|stdout|stderr|argv|stacktrace|email)(\.\d+)*$`)
 
 var droppedFields = []string{"body", "description", "message", "events", "links", "traceState", "schemaUrl", "exemplars", "metadata", "severityText", "entityRefs", "droppedAttributesCount"}
 
@@ -71,15 +73,32 @@ func attribute(key, value string) object {
 
 type filter struct {
 	keep, redact []string
+	pii          []config.Scrubber
+}
+
+func (f filter) scrub(s string) string {
+	for _, p := range f.pii {
+		s = p.Re.ReplaceAllString(s, "[pii:"+p.Name+"]")
+	}
+	return s
+}
+
+func sensitive(key string) bool {
+	return identityName.MatchString(key) || sensitiveName.MatchString(key)
 }
 
 func (f filter) allowed(key string) bool {
-	return !config.IsSecretKey(key) && !slices.Contains(f.redact, key) && (slices.Contains(safeKeys, key) || slices.Contains(f.keep, key))
+	return !config.IsSecretKey(key) && !slices.Contains(f.redact, key) && (!sensitive(key) || slices.Contains(f.keep, key))
 }
 
 func (f filter) clean(m object) {
 	for _, key := range droppedFields {
 		delete(m, key)
+	}
+	if _, span := m["spanId"]; span {
+		if name, ok := m["name"].(string); ok {
+			m["name"] = f.scrub(name)
+		}
 	}
 	for k, v := range m {
 		if k == "attributes" || k == "filteredAttributes" {
@@ -101,16 +120,42 @@ func (f filter) clean(m object) {
 
 func (f filter) attributes(in []any) []any {
 	out := []any{}
+	present := map[string]bool{}
+	for _, a := range in {
+		present[str(obj(a), "key")] = true
+	}
 	for _, a := range in {
 		key := str(obj(a), "key")
 		value := obj(obj(a)["value"])
+		if key == "tool_parameters" && !slices.Contains(f.redact, key) {
+			out = append(out, f.attributes(toolContext(str(value, "stringValue"), present))...)
+		}
 		if !f.allowed(key) || len(value) != 1 {
 			continue
 		}
 		for typ, val := range value {
 			if slices.Contains(scalarTypes, typ) && len(str(value, "stringValue")) <= 256 {
+				if s, ok := val.(string); ok && typ == "stringValue" {
+					val = f.scrub(s)
+				}
 				out = append(out, object{"key": key, "value": object{typ: val}})
 			}
+		}
+	}
+	return out
+}
+
+var toolContextKeys = [][2]string{{"mcp_server_name", "mcp_server.name"}, {"mcp_tool_name", "mcp_tool.name"}, {"skill_name", "skill.name"}, {"subagent_type", "agent_type"}}
+
+func toolContext(raw string, present map[string]bool) []any {
+	var params map[string]any
+	if json.Unmarshal([]byte(raw), &params) != nil {
+		return nil
+	}
+	out := []any{}
+	for _, pair := range toolContextKeys {
+		if v, ok := params[pair[0]].(string); ok && v != "" && !present[pair[1]] {
+			out = append(out, attribute(pair[1], v))
 		}
 	}
 	return out
@@ -143,7 +188,11 @@ func layout(signal config.Signal) (suffix, records string) {
 
 func Process(c config.Config, raw []byte, agent config.Agent, signal config.Signal, d config.Destination) ([]byte, int, error) {
 	redact := append(slices.Clone(c.Redact), d.Redact...)
-	f := filter{keep: c.Keep, redact: redact}
+	pii, err := c.PII.Scrubbers()
+	if err != nil {
+		return nil, 0, err
+	}
+	f := filter{keep: c.Keep, redact: redact, pii: pii}
 	var root object
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()

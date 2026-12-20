@@ -1,8 +1,10 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -78,5 +80,63 @@ func TestExamplesValidate(t *testing.T) {
 		if _, err := Load(f); err != nil {
 			t.Errorf("%s: %v", filepath.Base(f), err)
 		}
+	}
+}
+
+func TestLoadRejectsBadPII(t *testing.T) {
+	for name, pii := range map[string]string{
+		"unknown built-in": `{"off":["phone"]}`,
+		"invalid regex":    `{"patterns":{"ticket":"("}}`,
+		"invalid name":     `{"patterns":{"bad name":"x"}}`,
+		"matches empty":    `{"patterns":{"opt":"x*"}}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := write(t, `{"version":1,"agents":["claude"],"pii":`+pii+`,"destinations":[{"name":"local","type":"sqlite","path":"events.sqlite"}]}`)
+			if _, err := Load(path); err == nil {
+				t.Fatal("accepted")
+			}
+		})
+	}
+}
+
+func TestBuiltinPIIScrubs(t *testing.T) {
+	scrubbers, err := PII{}.Scrubbers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{
+		`C:\Users\someone\repo`, "github_pat_11ABCDEFGHIJKLMNOPQRSTUV", "sk_live_abcdefghijklmnop1234",
+		"glpat-abcdefghijklmnopqrst", "Bearer abcdefghijklmnop1234", "-----BEGIN RSA PRIVATE KEY-----", "2001:db8::1", "fe80:0:0:0:0:0:0:1",
+	} {
+		out := secret
+		for _, s := range scrubbers {
+			out = s.Re.ReplaceAllString(out, "")
+		}
+		if out == secret {
+			t.Errorf("%q not scrubbed", secret)
+		}
+	}
+	for _, safe := range []string{"10:20:55", "claude-opus-5-5", "mcp__orc__tool_invoke"} {
+		out := safe
+		for _, s := range scrubbers {
+			out = s.Re.ReplaceAllString(out, "")
+		}
+		if out != safe {
+			t.Errorf("%q scrubbed to %q", safe, out)
+		}
+	}
+}
+
+func TestPIIScrubbersDistinguishPatternSets(t *testing.T) {
+	one, err := PII{Off: slices.Collect(maps.Keys(BuiltinPII)), Patterns: map[string]string{"a": "x b:y"}}.Scrubbers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := PII{Off: slices.Collect(maps.Keys(BuiltinPII)), Patterns: map[string]string{"a": "x", "b": "y"}}.Scrubbers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(one) != 1 || len(two) != 2 {
+		t.Errorf("got %d and %d scrubbers, want 1 and 2", len(one), len(two))
 	}
 }

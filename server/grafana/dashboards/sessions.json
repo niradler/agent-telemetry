@@ -1,0 +1,1925 @@
+{
+  "uid": "agent-sessions",
+  "title": "Coding agents · Session import",
+  "tags": [
+    "agents"
+  ],
+  "timezone": "browser",
+  "schemaVersion": 41,
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "refresh": "5m",
+  "links": [
+    {
+      "keepTime": true,
+      "url": "/d/agents/coding-agents",
+      "title": "Coding agents (OTel)",
+      "type": "link",
+      "includeVars": true
+    }
+  ],
+  "description": "Data only the session import carries: history_events, observations and raw transcripts. Filled by `agent-telemetry history --to <database route>` and the transcript importer.",
+  "panels": [
+    {
+      "id": 101,
+      "title": "Active sessions",
+      "description": "Includes subagent sessions. Counts sessions with activity in the selected range.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT uniqExact(session_key) AS total FROM agents.dashboard_activity WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts)"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 31
+        },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#E4EAF3"
+          },
+          "noValue": "—"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 102,
+      "title": "Cache read share",
+      "description": "Cache reads divided by all recorded input tokens (reads + writes + uncached input). Token share, not request hit rate or dollar savings. OpenCode session totals are assigned to the session start date.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT 100*sum(cache_read)/nullIf(sum(cache_read+cache_write+input_tokens),0) AS total FROM agents.dashboard_activity WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts)"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 31
+        },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#54D8B0"
+          },
+          "noValue": "—",
+          "decimals": 2
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 103,
+      "title": "Cache reads",
+      "description": "Recorded input tokens served from cache.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT sum(cache_read) AS total FROM agents.dashboard_activity WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts)"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 31
+        },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#54D8B0"
+          },
+          "noValue": "—"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 104,
+      "title": "Cache writes",
+      "description": "A zero can mean that the agent did not report cache writes.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT sum(cache_write) AS total FROM agents.dashboard_activity WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts)"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 31
+        },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#F6B866"
+          },
+          "noValue": "—"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 105,
+      "title": "Uncached input",
+      "description": "Input excluding reads and separately reported writes.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT sum(input_tokens) AS total FROM agents.dashboard_activity WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts)"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 31
+        },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#77AAFF"
+          },
+          "noValue": "—"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 106,
+      "title": "Output tokens",
+      "description": "Reported by agents. Includes reasoning where agents count it as output.",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT sum(output_tokens) AS total FROM agents.dashboard_activity WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts)"
+        }
+      ],
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "textMode": "value",
+        "text": {
+          "valueSize": 31
+        },
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "values": false
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#BD9DFF"
+          },
+          "noValue": "—"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 107,
+      "title": "Input tokens / Up to 14 recent active days",
+      "description": "UTC dates with recorded input. Hover for token counts. Cache reads divided by all recorded input tokens (reads + writes + uncached input). Token share, not request hit rate or dollar savings. OpenCode session totals are assigned to the session start date.",
+      "type": "barchart",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 14,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT formatDateTime(day,'%d %b') AS Day, reads AS Cached, fresh AS Uncached, writes AS Writes FROM (SELECT toDate(ts,'UTC') AS day, sum(cache_read) AS reads, sum(cache_write) AS writes,sum(input_tokens) AS fresh,sum(output_tokens) AS generated, sum(tools) AS calls,uniqExact(session_key) AS sessions FROM agents.dashboard_activity WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts) GROUP BY day HAVING reads+fresh+writes>0 ORDER BY day DESC LIMIT 14) ORDER BY day"
+        }
+      ],
+      "options": {
+        "orientation": "vertical",
+        "showValue": "never",
+        "stacking": "normal",
+        "groupWidth": 0.84,
+        "barWidth": 0.9,
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "fillOpacity": 88,
+            "lineWidth": 0,
+            "axisSoftMin": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cached"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#54D8B0"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Uncached"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#77AAFF"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Writes"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#F6B866"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 108,
+      "title": "Cache read share by agent",
+      "description": "Cache reads divided by all recorded input tokens (reads + writes + uncached input). Token share, not request hit rate or dollar savings. OpenCode session totals are assigned to the session start date.",
+      "type": "bargauge",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 4,
+        "w": 10,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT multiIf(source='claude_code','Claude Code',source='codex','Codex','OpenCode') AS Agent,100*sum(cache_read)/nullIf(sum(cache_read+cache_write+input_tokens),0) AS share FROM agents.dashboard_activity WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts) GROUP BY source HAVING sum(cache_read+cache_write+input_tokens)>0 ORDER BY share DESC"
+        }
+      ],
+      "options": {
+        "orientation": "horizontal",
+        "displayMode": "gradient",
+        "showUnfilled": true,
+        "reduceOptions": {
+          "values": true,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "/share/"
+        },
+        "namePlacement": "left",
+        "text": {
+          "titleSize": 14,
+          "valueSize": 18
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 100,
+          "unit": "percent",
+          "decimals": 1,
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#54D8B0"
+          }
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 109,
+      "title": "Top session's share of uncached input",
+      "description": "",
+      "type": "stat",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 9,
+        "w": 10,
+        "h": 4
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT concat(multiIf(source='claude_code','Claude Code',source='codex','Codex','OpenCode'),'  /  ',toString(round(100*sum(input_tokens)/nullIf(sum(sum(input_tokens)) OVER (),0),1)),'% in one session') AS driver FROM agents.dashboard_activity WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts) GROUP BY source,session_key ORDER BY sum(input_tokens) DESC LIMIT 1"
+        }
+      ],
+      "options": {
+        "textMode": "value",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "center",
+        "text": {
+          "valueSize": 18
+        },
+        "reduceOptions": {
+          "fields": "/driver/",
+          "values": true,
+          "calcs": [
+            "lastNotNull"
+          ]
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#77AAFF"
+          },
+          "noValue": "No input recorded"
+        },
+        "overrides": []
+      }
+    },
+    {
+      "id": 110,
+      "title": "Agent comparison / Selected range",
+      "description": "Cache reads divided by all recorded input tokens (reads + writes + uncached input). Token share, not request hit rate or dollar savings. OpenCode session totals are assigned to the session start date.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 5
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT multiIf(source='claude_code','Claude Code',source='codex','Codex','OpenCode') AS Agent,uniqExact(session_key) AS Sessions,sum(tools) AS Tools,round(sum(tools)/uniqExact(session_key),1) AS `Tools / session`,sum(output_tokens) AS Output,sum(input_tokens) AS Uncached,sum(cache_read) AS Reads,sum(cache_write) AS Writes,100*sum(cache_read)/nullIf(sum(cache_read+cache_write+input_tokens),0) AS `Read share` FROM agents.dashboard_activity WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts) GROUP BY source ORDER BY Uncached DESC"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "minWidth": 85
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Read share"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "max",
+                "value": 100
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#54D8B0"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 155
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tools / session"
+            },
+            "properties": [
+              {
+                "id": "decimals",
+                "value": 1
+              },
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Agent"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 125
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 111,
+      "title": "Cache mix / Same days",
+      "description": "Cache reads divided by all recorded input tokens (reads + writes + uncached input). Token share, not request hit rate or dollar savings. OpenCode session totals are assigned to the session start date.",
+      "type": "barchart",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT formatDateTime(day,'%d %b') AS Day,100*reads/(reads+writes+fresh) AS Cached,100*fresh/(reads+writes+fresh) AS Uncached,100*writes/(reads+writes+fresh) AS Writes FROM (SELECT toDate(ts,'UTC') AS day, sum(cache_read) AS reads, sum(cache_write) AS writes,sum(input_tokens) AS fresh,sum(output_tokens) AS generated, sum(tools) AS calls,uniqExact(session_key) AS sessions FROM agents.dashboard_activity WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts) GROUP BY day HAVING reads+fresh+writes>0 ORDER BY day DESC LIMIT 14) ORDER BY day"
+        }
+      ],
+      "options": {
+        "orientation": "vertical",
+        "showValue": "never",
+        "stacking": "normal",
+        "groupWidth": 0.84,
+        "barWidth": 0.9,
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        },
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      },
+      "fieldConfig": {
+        "defaults": {
+          "min": 0,
+          "max": 100,
+          "unit": "percent",
+          "custom": {
+            "fillOpacity": 90,
+            "lineWidth": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cached"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#54D8B0"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Uncached"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#77AAFF"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Writes"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#F6B866"
+                }
+              },
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 112,
+      "title": "Days with the most uncached input",
+      "description": "",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT toString(toDate(ts,'UTC')) AS Date,uniqExact(session_key) AS Sessions,sum(input_tokens) AS Uncached,100*sum(cache_read)/nullIf(sum(cache_read+cache_write+input_tokens),0) AS `Read share` FROM agents.dashboard_activity WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts) GROUP BY Date HAVING Uncached>0 ORDER BY Uncached DESC LIMIT 10"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "minWidth": 85
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Read share"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Uncached"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              },
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#77AAFF"
+                }
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "gradient"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 150
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": 113,
+      "title": "Sessions driving uncached input / Top 25",
+      "description": "Opaque session keys preserve privacy. Share of total is this session's contribution to all uncached input in the selection.",
+      "type": "table",
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "clickhouse"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 26,
+        "w": 24,
+        "h": 10
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "queryType": "table",
+          "rawSql": "SELECT multiIf(source='claude_code','Claude Code',source='codex','Codex','OpenCode') AS Agent,substring(session_key,1,10) AS Session,toString(min(ts)) AS `First seen UTC`, sum(input_tokens) AS Uncached,100*sum(input_tokens)/nullIf(sum(sum(input_tokens)) OVER (),0) AS `Share of total`,sum(cache_read) AS Reads,100*sum(cache_read)/nullIf(sum(cache_read+cache_write+input_tokens),0) AS `Read share`,sum(output_tokens) AS Output,sum(tools) AS Tools FROM agents.dashboard_activity WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts) GROUP BY source, session_key HAVING Uncached>0 ORDER BY Uncached DESC LIMIT 25"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "locale",
+          "decimals": 0,
+          "custom": {
+            "minWidth": 85
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "First seen UTC"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 212
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Read share"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Share of total"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Session"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "string"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "type": "row",
+      "title": "Transcript details · requires raw transcript import",
+      "collapsed": true,
+      "gridPos": {
+        "w": 24,
+        "h": 1,
+        "x": 0,
+        "y": 36
+      },
+      "id": 1,
+      "panels": [
+        {
+          "title": "Sessions",
+          "type": "stat",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT uniqExact(session_id) FROM agents.transcript_events FINAL WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts)",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 4,
+            "h": 4,
+            "x": 0,
+            "y": 37
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none"
+            },
+            "overrides": []
+          },
+          "id": 2
+        },
+        {
+          "title": "Prompts",
+          "type": "stat",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT count() FROM agents.prompts WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts)",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 4,
+            "h": 4,
+            "x": 4,
+            "y": 37
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none"
+            },
+            "overrides": []
+          },
+          "id": 3
+        },
+        {
+          "title": "Tool calls",
+          "type": "stat",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT count() FROM agents.transcript_events FINAL WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND subtype='tool_call' AND $__timeFilter(ts)",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 4,
+            "h": 4,
+            "x": 8,
+            "y": 37
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none"
+            },
+            "overrides": []
+          },
+          "id": 4
+        },
+        {
+          "title": "Output tokens",
+          "type": "stat",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT sum(output_tokens) FROM agents.transcript_events FINAL WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts)",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 4,
+            "h": 4,
+            "x": 12,
+            "y": 37
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "id": 5
+        },
+        {
+          "title": "Input tokens (incl. cache)",
+          "type": "stat",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT sum(input_tokens+cache_read_tokens+cache_write_tokens) FROM agents.transcript_events FINAL WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts)",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 4,
+            "h": 4,
+            "x": 16,
+            "y": 37
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "id": 6
+        },
+        {
+          "title": "Skill uses",
+          "type": "stat",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT count() FROM agents.skill_uses WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND skill!='' AND $__timeFilter(ts)",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 4,
+            "h": 4,
+            "x": 20,
+            "y": 37
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none"
+            },
+            "overrides": []
+          },
+          "id": 7
+        },
+        {
+          "title": "Sessions per day",
+          "type": "timeseries",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT toStartOfDay(ts) AS time, source, uniqExact(session_id) AS sessions FROM agents.transcript_events FINAL WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts) GROUP BY time, source ORDER BY time",
+              "format": 0,
+              "queryType": "timeseries"
+            }
+          ],
+          "gridPos": {
+            "w": 12,
+            "h": 8,
+            "x": 0,
+            "y": 41
+          },
+          "fieldConfig": {
+            "defaults": {
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 80,
+                "stacking": {
+                  "mode": "normal"
+                }
+              }
+            },
+            "overrides": []
+          },
+          "id": 8
+        },
+        {
+          "title": "Tokens per day",
+          "type": "timeseries",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT toStartOfDay(ts) AS time, source, sum(output_tokens) AS output, sum(input_tokens+cache_write_tokens) AS input_uncached FROM agents.transcript_events FINAL WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts) GROUP BY time, source ORDER BY time",
+              "format": 0,
+              "queryType": "timeseries"
+            }
+          ],
+          "gridPos": {
+            "w": 12,
+            "h": 8,
+            "x": 12,
+            "y": 41
+          },
+          "id": 9
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Skill and tool names · raw transcripts",
+      "collapsed": true,
+      "gridPos": {
+        "w": 24,
+        "h": 1,
+        "x": 0,
+        "y": 37
+      },
+      "id": 10,
+      "panels": [
+        {
+          "title": "Top skills",
+          "type": "bargauge",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT skill, uniqExact(session_id) AS sessions FROM agents.skill_uses WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND skill!='' AND $__timeFilter(ts) GROUP BY skill ORDER BY sessions DESC LIMIT 20",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 8,
+            "h": 10,
+            "x": 0,
+            "y": 50
+          },
+          "options": {
+            "orientation": "horizontal",
+            "displayMode": "basic",
+            "reduceOptions": {
+              "values": true,
+              "calcs": [],
+              "fields": "/sessions/"
+            }
+          },
+          "id": 11
+        },
+        {
+          "title": "Top tools",
+          "type": "bargauge",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT tool_name, count() AS calls FROM agents.transcript_events FINAL WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND subtype='tool_call' AND $__timeFilter(ts) GROUP BY tool_name ORDER BY calls DESC LIMIT 20",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 8,
+            "h": 10,
+            "x": 8,
+            "y": 50
+          },
+          "options": {
+            "orientation": "horizontal",
+            "displayMode": "basic",
+            "reduceOptions": {
+              "values": true,
+              "calcs": [],
+              "fields": "/calls/"
+            }
+          },
+          "id": 12
+        },
+        {
+          "title": "Sessions using a skill (pick skill in variable)",
+          "type": "table",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT max(u.ts) AS last_use, u.source, u.session_id, any(s.title) AS title, any(s.cwd) AS cwd, count() AS uses FROM agents.skill_uses u LEFT JOIN agents.sessions s USING (source, session_id) WHERE u.skill = '${skill}' AND u.source IN (${source:singlequote}) AND u.host IN (${host:singlequote}) AND $__timeFilter(u.ts) GROUP BY u.source, u.session_id ORDER BY last_use DESC LIMIT 100",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 8,
+            "h": 10,
+            "x": 16,
+            "y": 50
+          },
+          "id": 13
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Projects and prompt text · raw transcripts",
+      "collapsed": true,
+      "gridPos": {
+        "w": 24,
+        "h": 1,
+        "x": 0,
+        "y": 38
+      },
+      "id": 14,
+      "panels": [
+        {
+          "title": "Projects (by sessions)",
+          "type": "bargauge",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT replaceRegexpOne(cwd, '^/(home|Users)/[^/]+/', '~/') AS project, uniqExact(session_id) AS sessions FROM agents.transcript_events FINAL WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND cwd!='' AND $__timeFilter(ts) GROUP BY project ORDER BY sessions DESC LIMIT 15",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 8,
+            "h": 10,
+            "x": 0,
+            "y": 61
+          },
+          "options": {
+            "orientation": "horizontal",
+            "displayMode": "basic",
+            "reduceOptions": {
+              "values": true,
+              "calcs": [],
+              "fields": "/sessions/"
+            }
+          },
+          "id": 15
+        },
+        {
+          "title": "Sessions",
+          "type": "table",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT started_at, source, title, replaceRegexpOne(cwd, '^/(home|Users)/[^/]+/', '~/') AS cwd, round(duration_s/60) AS minutes, tool_calls, output_tokens, input_tokens+cache_read_tokens+cache_write_tokens AS input_tokens, session_id FROM agents.sessions WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(started_at) ORDER BY started_at DESC LIMIT 200",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 16,
+            "h": 10,
+            "x": 8,
+            "y": 61
+          },
+          "id": 16
+        },
+        {
+          "title": "Recent prompts",
+          "type": "table",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT ts, source, substring(text,1,300) AS prompt, replaceRegexpOne(cwd, '^/(home|Users)/[^/]+/', '~/') AS cwd, session_id FROM agents.prompts WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(ts) ORDER BY ts DESC LIMIT 200",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 24,
+            "h": 9,
+            "x": 0,
+            "y": 71
+          },
+          "id": 17
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Code changes and reported cost · raw transcripts",
+      "collapsed": true,
+      "gridPos": {
+        "w": 24,
+        "h": 1,
+        "x": 0,
+        "y": 41
+      },
+      "id": 28,
+      "panels": [
+        {
+          "title": "Cost (Claude-reported, USD)",
+          "type": "stat",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT sum(cost_usd_reported) FROM agents.session_metrics WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(started_at)",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 4,
+            "h": 4,
+            "x": 0,
+            "y": 104
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD"
+            },
+            "overrides": []
+          },
+          "id": 29
+        },
+        {
+          "title": "Active hours",
+          "type": "stat",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT sum(active_seconds)/3600 FROM agents.session_metrics WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(started_at)",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 4,
+            "h": 4,
+            "x": 4,
+            "y": 104
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "none"
+            },
+            "overrides": []
+          },
+          "id": 30
+        },
+        {
+          "title": "Lines added",
+          "type": "stat",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT sum(lines_added) FROM agents.session_metrics WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(started_at)",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 4,
+            "h": 4,
+            "x": 8,
+            "y": 104
+          },
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          },
+          "id": 31
+        },
+        {
+          "title": "Files touched",
+          "type": "stat",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT sum(files_touched) FROM agents.session_metrics WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(started_at)",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 4,
+            "h": 4,
+            "x": 12,
+            "y": 104
+          },
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          },
+          "id": 32
+        },
+        {
+          "title": "Commits",
+          "type": "stat",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT sum(commits) FROM agents.session_metrics WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(started_at)",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 4,
+            "h": 4,
+            "x": 16,
+            "y": 104
+          },
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          },
+          "id": 33
+        },
+        {
+          "title": "PRs opened",
+          "type": "stat",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT sum(prs) FROM agents.session_metrics WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(started_at)",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 4,
+            "h": 4,
+            "x": 20,
+            "y": 104
+          },
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          },
+          "id": 34
+        },
+        {
+          "title": "Cost per day",
+          "type": "timeseries",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT toStartOfDay(started_at) AS time, sum(cost_usd_reported) AS cost FROM agents.session_metrics WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(started_at) GROUP BY time ORDER BY time",
+              "format": 0,
+              "queryType": "timeseries"
+            }
+          ],
+          "gridPos": {
+            "w": 12,
+            "h": 8,
+            "x": 0,
+            "y": 108
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "currencyUSD",
+              "custom": {
+                "drawStyle": "bars",
+                "fillOpacity": 80
+              }
+            },
+            "overrides": []
+          },
+          "id": 35
+        },
+        {
+          "title": "Lines, commits, PRs per day",
+          "type": "timeseries",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT toStartOfDay(started_at) AS time, sum(lines_added) AS lines_added, sum(commits)*100 AS commits_x100, sum(prs)*100 AS prs_x100 FROM agents.session_metrics WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(started_at) GROUP BY time ORDER BY time",
+              "format": 0,
+              "queryType": "timeseries"
+            }
+          ],
+          "gridPos": {
+            "w": 12,
+            "h": 8,
+            "x": 12,
+            "y": 108
+          },
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          },
+          "id": 36
+        },
+        {
+          "title": "Most expensive sessions",
+          "type": "table",
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "clickhouse"
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "datasource": {
+                "type": "grafana-clickhouse-datasource",
+                "uid": "clickhouse"
+              },
+              "editorType": "sql",
+              "rawSql": "SELECT started_at, title, replaceRegexpOne(cwd,'^/(home|Users)/[^/]+/','~/') AS cwd, round(cost_usd_reported,2) AS cost_usd, round(active_seconds/60) AS active_min, lines_added, commits, prs, session_id FROM agents.session_metrics WHERE source IN (${source:singlequote}) AND host IN (${host:singlequote}) AND $__timeFilter(started_at) ORDER BY cost_usd_reported DESC LIMIT 50",
+              "format": 1,
+              "queryType": "table"
+            }
+          ],
+          "gridPos": {
+            "w": 24,
+            "h": 9,
+            "x": 0,
+            "y": 116
+          },
+          "fieldConfig": {
+            "defaults": {},
+            "overrides": []
+          },
+          "id": 37
+        }
+      ]
+    }
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "source",
+        "type": "custom",
+        "query": "claude_code,codex,opencode",
+        "multi": true,
+        "includeAll": false,
+        "current": {
+          "text": [
+            "claude_code",
+            "codex",
+            "opencode"
+          ],
+          "value": [
+            "claude_code",
+            "codex",
+            "opencode"
+          ]
+        },
+        "options": [
+          {
+            "text": "claude_code",
+            "value": "claude_code",
+            "selected": true
+          },
+          {
+            "text": "codex",
+            "value": "codex",
+            "selected": true
+          },
+          {
+            "value": "opencode",
+            "text": "opencode",
+            "selected": true
+          }
+        ]
+      },
+      {
+        "name": "host",
+        "label": "device",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "query": "SELECT DISTINCT host FROM (SELECT host FROM agents.dashboard_activity UNION ALL SELECT ResourceAttributes['host.name'] AS host FROM otel.otel_traces) WHERE host!='' ORDER BY host",
+        "refresh": 2,
+        "multi": true,
+        "includeAll": true,
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        }
+      },
+      {
+        "name": "skill",
+        "type": "query",
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "clickhouse"
+        },
+        "query": "SELECT skill FROM agents.skill_uses WHERE skill!='' GROUP BY skill ORDER BY uniqExact(session_id) DESC",
+        "refresh": 2,
+        "current": {}
+      }
+    ]
+  }
+}

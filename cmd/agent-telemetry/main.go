@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/gofrs/flock"
 
@@ -36,7 +37,7 @@ Commands:
   serve                    run the gateway in the foreground
   status                   print queue and delivery counters as JSON
   report                   print local history and live batch summaries
-  history --to a,b [--details]  import existing sessions into named databases
+  history --to a,b [--details] [--before TIME]  import existing sessions: OTLP routes get OTel events, database routes get session tables
   install | uninstall      start the gateway at login, or stop doing so
   opencode [-- args...]    run OpenCode with telemetry routed to the gateway
   version                  print the version
@@ -52,6 +53,7 @@ func main() {
 type options struct {
 	path, dir, targets string
 	dry, details       bool
+	before             time.Time
 	args               []string
 	stdin              io.Reader
 	stdout             io.Writer
@@ -63,11 +65,23 @@ func parse(command string, args []string, stdin io.Reader, stdout io.Writer) (op
 	file := flags.String("config", "agent-telemetry.json", "JSON configuration file")
 	targets := flags.String("to", "", "comma-separated database names for history")
 	details := flags.Bool("details", false, "include project, tool, MCP and skill labels in history")
+	before := flags.String("before", "", "OTel history: only sessions that ended before this RFC 3339 time (default: when live export started)")
 	dry := flags.Bool("dry-run", false, "preview changes without writing")
 	flags.Bool("non-interactive", false, "accepted for scripts; apply never prompts")
 	flags.Bool("json", false, "accepted for scripts; status always prints JSON")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
+	}
+	var cutoff time.Time
+	if *before != "" {
+		if command != "history" {
+			return options{}, errors.New("--before works only with history")
+		}
+		t, err := time.Parse(time.RFC3339, *before)
+		if err != nil {
+			return options{}, fmt.Errorf("--before: %w", err)
+		}
+		cutoff = t
 	}
 	if *details && command != "history" {
 		return options{}, errors.New("--details works only with history")
@@ -82,7 +96,7 @@ func parse(command string, args []string, stdin io.Reader, stdout io.Writer) (op
 	if err != nil {
 		return options{}, fmt.Errorf("resolve config path: %w", err)
 	}
-	return options{path: path, dir: state.Dir(path), targets: *targets, dry: *dry, details: *details, args: flags.Args(), stdin: stdin, stdout: stdout}, nil
+	return options{path: path, dir: state.Dir(path), targets: *targets, dry: *dry, details: *details, before: cutoff, args: flags.Args(), stdin: stdin, stdout: stdout}, nil
 }
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) error {
@@ -128,7 +142,9 @@ func dispatch(ctx context.Context, command string, cfg config.Config, opts optio
 	case "serve":
 		return locked(opts.dir, func() error { return gateway.Serve(cfg, opts.dir) })
 	case "history":
-		importHistory := func() error { return history.Import(ctx, cfg, opts.targets, opts.dry, opts.details, opts.stdout) }
+		importHistory := func() error {
+			return history.Import(ctx, cfg, opts.dir, opts.targets, opts.before, opts.dry, opts.details, opts.stdout)
+		}
 		if opts.dry {
 			return importHistory()
 		}

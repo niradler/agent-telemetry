@@ -64,6 +64,35 @@
       },
       "minItems": 1
     },
+    "pii": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Value filters applied to every kept string attribute. Built-ins email, ip, home and token are on unless listed in off.",
+      "properties": {
+        "off": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "email",
+              "ip",
+              "home",
+              "token"
+            ]
+          }
+        },
+        "patterns": {
+          "type": "object",
+          "maxProperties": 64,
+          "propertyNames": {
+            "pattern": "^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
     "rules": {
       "type": "array",
       "items": {
