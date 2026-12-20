@@ -1,6 +1,13 @@
 # macOS
 
-See the [Go gateway](../gateway.md). The Go LaunchAgent and agent sessions still need verification on macOS.
+See the [Go gateway](../gateway.md). Verified on macOS 15 (2026-12-20): build, `apply`, `install` as a LaunchAgent,
+restart, a relay outage and history import, with the gateway forwarding to the Python client's relay
+([With the Go gateway](../client.md#with-the-go-gateway)). Build it into `~/.config/agent-telemetry/bin` and keep its
+JSON config outside `~/Documents`:
+
+```bash
+go build -trimpath -ldflags="-s -w" -o ~/.config/agent-telemetry/bin/agent-telemetry-gateway ./cmd/agent-telemetry
+```
 
 ## Python client prerequisites
 
@@ -55,3 +62,13 @@ proxy listening, Claude Code's non-Anthropic traffic fails.
 - 2026-12-19, macOS 15, Claude Code 2.1.353, Codex 0.179, mitmproxy 12.3.1, otelcol-contrib 0.142.0: verified tunnel,
   relay, tee proxy and importer. Events produced while the tunnel was down for 3 minutes, and across a relay restart,
   arrived with `host.name = mac` once it came back.
+- 2026-12-20, macOS 15, Go 1.27.5, Claude Code 2.1.353, Codex 0.179: gateway LaunchAgent verified end to end
+  (`go test -race` passed; Codex logs, metrics and traces and Claude traces reached the server with
+  `host.name = mac`; 9 batches queued during a relay outage drained once it came back). Caveats:
+  - The LaunchAgent plist carries no environment, so a route with `tokenEnv` or `passwordEnv` fails validation under
+    launchd and the job restarts in a loop. Send to the relay (`http://127.0.0.1:14319`), which holds the token.
+  - `install` fails when the job is already loaded: `launchctl bootout gui/$(id -u)/agent-telemetry-gateway` first.
+  - launchd cannot run a binary or read a config under `~/Documents`; use `~/.config/agent-telemetry`.
+  - Organization-managed Claude Code settings that pin per-signal endpoints override the gateway for those signals.
+  - `history` needs the gateway stopped: `launchctl bootout gui/$(id -u)/agent-telemetry-gateway`, then
+    `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/agent-telemetry-gateway.plist`.

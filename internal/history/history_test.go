@@ -97,6 +97,17 @@ func TestWriteIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestCollectSkipsAppleDouble(t *testing.T) {
+	dir := seed(t)
+	if err := os.WriteFile(filepath.Join(dir, "projects", "._private.jsonl"), []byte("\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scan, err := Collect(t.Context(), []config.Agent{config.Claude, config.Codex, config.OpenCode})
+	if err != nil || len(scan.Rows) != 6 || scan.Malformed != 0 {
+		t.Fatalf("rows=%d malformed=%d err=%v", len(scan.Rows), scan.Malformed, err)
+	}
+}
+
 func TestRunRefusesMalformedHistory(t *testing.T) {
 	dir := seed(t)
 	if err := os.WriteFile(filepath.Join(dir, "projects", "bad.jsonl"), []byte("{"), 0o600); err != nil {
