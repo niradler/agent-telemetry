@@ -23,9 +23,16 @@ const (
 	Uninstall
 )
 
-const name = "agent-telemetry-gateway"
+type unit struct {
+	name, command, description string
+}
 
-func Run(action Action, configPath string) error {
+var (
+	gatewayUnit = unit{"agent-telemetry-gateway", "serve", "Agent telemetry gateway"}
+	proxyUnit   = unit{"agent-telemetry-proxy", "proxy", "Agent telemetry proxy"}
+)
+
+func Run(action Action, configPath string, proxy bool) error {
 	exe, err := os.Executable()
 	if err != nil {
 		return fmt.Errorf("locate executable: %w", err)
@@ -37,15 +44,41 @@ func Run(action Action, configPath string) error {
 	if strings.ContainsAny(configPath+exe, "\r\n\"%$") {
 		return errors.New("unsupported characters in the service path")
 	}
+	var apply func(Action, unit) error
 	switch runtime.GOOS {
 	case "windows":
-		return windows(action, exe, configPath)
+		apply = func(a Action, u unit) error { return windows(a, u, exe, configPath) }
 	case "linux":
-		return linux(action, exe, configPath, home)
+		apply = func(a Action, u unit) error { return linux(a, u, exe, configPath, home) }
 	case "darwin":
-		return darwin(action, exe, configPath, home)
+		apply = func(a Action, u unit) error { return darwin(a, u, exe, configPath, home) }
+	default:
+		return fmt.Errorf("unsupported system %s", runtime.GOOS)
 	}
-	return fmt.Errorf("unsupported system %s", runtime.GOOS)
+	if err := apply(action, gatewayUnit); err != nil {
+		return err
+	}
+	if action == Install && proxy {
+		return apply(Install, proxyUnit)
+	}
+	if installed(proxyUnit, home) {
+		return apply(Uninstall, proxyUnit)
+	}
+	return nil
+}
+
+func installed(u unit, home string) bool {
+	var path string
+	switch runtime.GOOS {
+	case "linux":
+		path = filepath.Join(home, ".config/systemd/user", u.name+".service")
+	case "darwin":
+		path = filepath.Join(home, "Library/LaunchAgents", u.name+".plist")
+	default:
+		return call("schtasks", "/Query", "/TN", u.name+"-"+os.Getenv("USERNAME")) == nil
+	}
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 func call(command string, args ...string) error {
@@ -60,48 +93,67 @@ func call(command string, args ...string) error {
 	return nil
 }
 
-func windows(action Action, exe, configPath string) error {
-	task := name + "-" + os.Getenv("USERNAME")
+func windows(action Action, u unit, exe, configPath string) error {
+	task := u.name + "-" + os.Getenv("USERNAME")
 	if action == Uninstall {
 		return call("schtasks", "/Change", "/TN", task, "/DISABLE")
 	}
-	command := `"` + exe + `" serve --config "` + configPath + `"`
+	command := `"` + exe + `" ` + u.command + ` --config "` + configPath + `"`
 	if err := call("schtasks", "/Create", "/SC", "ONLOGON", "/TN", task, "/TR", command, "/IT", "/F"); err != nil {
 		return err
 	}
 	return call("schtasks", "/Run", "/TN", task)
 }
 
-func linux(action Action, exe, configPath, home string) error {
-	unit := name + ".service"
+func linux(action Action, u unit, exe, configPath, home string) error {
+	file := u.name + ".service"
 	if action == Uninstall {
-		return call("systemctl", "--user", "disable", "--now", unit)
+		if err := call("systemctl", "--user", "disable", "--now", file); err != nil {
+			return err
+		}
+		return os.Remove(filepath.Join(home, ".config/systemd/user", file))
 	}
-	body := "[Unit]\nDescription=Agent telemetry gateway\n[Service]\nUMask=0077\nExecStart=" + strconv.Quote(exe) + " serve --config " + strconv.Quote(configPath) + "\nRestart=on-failure\nRestartSec=5\n[Install]\nWantedBy=default.target\n"
-	if err := state.WriteFile(filepath.Join(home, ".config/systemd/user", unit), []byte(body)); err != nil {
+	body := "[Unit]\nDescription=" + u.description + "\n[Service]\nUMask=0077\nExecStart=" + strconv.Quote(exe) + " " + u.command + " --config " + strconv.Quote(configPath) + "\nRestart=on-failure\nRestartSec=5\n[Install]\nWantedBy=default.target\n"
+	if err := state.WriteFile(filepath.Join(home, ".config/systemd/user", file), []byte(body)); err != nil {
 		return err
 	}
 	if err := call("systemctl", "--user", "daemon-reload"); err != nil {
 		return err
 	}
-	return call("systemctl", "--user", "enable", "--now", unit)
+	if err := call("systemctl", "--user", "enable", file); err != nil {
+		return err
+	}
+	return call("systemctl", "--user", "restart", file)
 }
 
-func darwin(action Action, exe, configPath, home string) error {
+func darwin(action Action, u unit, exe, configPath, home string) error {
 	domain := "gui/" + strconv.Itoa(os.Getuid())
+	file := filepath.Join(home, "Library/LaunchAgents", u.name+".plist")
 	if action == Uninstall {
-		if err := call("launchctl", "disable", domain+"/"+name); err != nil {
+		if err := call("launchctl", "disable", domain+"/"+u.name); err != nil {
 			return err
 		}
-		return call("launchctl", "bootout", domain+"/"+name)
+		if err := call("launchctl", "bootout", domain+"/"+u.name); err != nil {
+			return err
+		}
+		return os.Remove(file)
 	}
-	file := filepath.Join(home, "Library/LaunchAgents", name+".plist")
-	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>%s</string><key>ProgramArguments</key><array><string>%s</string><string>serve</string><string>--config</string><string>%s</string></array><key>KeepAlive</key><true/><key>Umask</key><integer>63</integer></dict></plist>`, name, html.EscapeString(exe), html.EscapeString(configPath))
+	plist := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>Label</key><string>%s</string><key>ProgramArguments</key><array><string>%s</string><string>%s</string><string>--config</string><string>%s</string></array><key>KeepAlive</key><true/><key>Umask</key><integer>63</integer></dict></plist>`, u.name, html.EscapeString(exe), u.command, html.EscapeString(configPath))
 	if err := state.WriteFile(file, []byte(plist)); err != nil {
 		return err
 	}
-	if err := call("launchctl", "enable", domain+"/"+name); err != nil {
+	if err := call("launchctl", "enable", domain+"/"+u.name); err != nil {
 		return err
 	}
-	return call("launchctl", "bootstrap", domain, file)
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, "launchctl", "bootout", domain+"/"+u.name).Run()
+	var err error
+	for range 5 {
+		if err = exec.CommandContext(ctx, "launchctl", "bootstrap", domain, file).Run(); err == nil {
+			return nil
+		}
+		time.Sleep(time.Second)
+	}
+	return fmt.Errorf("launchctl bootstrap %s: %w", u.name, err)
 }

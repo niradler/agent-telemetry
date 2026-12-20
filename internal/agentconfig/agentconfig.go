@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/pelletier/go-toml/v2"
 
 	"github.com/niradler/agent-telemetry/internal/config"
+	"github.com/niradler/agent-telemetry/internal/proxy"
 	"github.com/niradler/agent-telemetry/internal/state"
 )
 
@@ -78,7 +80,48 @@ func patchCodex(old []byte, endpoint, key string) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
-func patchClaude(old []byte, endpoint, key string) ([]byte, error) {
+type proxyEnv struct {
+	url, ca string
+}
+
+const noProxy = "localhost,127.0.0.1,::1,anthropic.com,.anthropic.com,claude.ai,.claude.ai,claude.com,.claude.com"
+
+func loopbackProxy(raw json.RawMessage) bool {
+	var v string
+	if json.Unmarshal(raw, &v) != nil {
+		return false
+	}
+	u, err := url.Parse(v)
+	return err == nil && u.Scheme == "http" && (u.Hostname() == "127.0.0.1" || u.Hostname() == "localhost")
+}
+
+func patchProxy(env map[string]json.RawMessage, p proxyEnv) error {
+	var ca string
+	if raw, ok := env["NODE_EXTRA_CA_CERTS"]; ok && json.Unmarshal(raw, &ca) != nil {
+		return errors.New("invalid NODE_EXTRA_CA_CERTS")
+	}
+	ours := ca == p.ca
+	if p.url == "" {
+		if ours {
+			delete(env, "HTTPS_PROXY")
+			delete(env, "NO_PROXY")
+			delete(env, "NODE_EXTRA_CA_CERTS")
+		}
+		return nil
+	}
+	if raw, ok := env["HTTPS_PROXY"]; ok && !loopbackProxy(raw) {
+		return errors.New("existing HTTPS_PROXY is not a loopback proxy, refusing to overwrite")
+	}
+	if ca != "" && !ours && filepath.Base(ca) != "mitmproxy-ca-cert.pem" {
+		return errors.New("existing NODE_EXTRA_CA_CERTS, refusing to overwrite")
+	}
+	for k, v := range map[string]string{"HTTPS_PROXY": p.url, "NO_PROXY": noProxy, "NODE_EXTRA_CA_CERTS": p.ca} {
+		env[k], _ = json.Marshal(v)
+	}
+	return nil
+}
+
+func patchClaude(old []byte, endpoint, key string, p proxyEnv) ([]byte, error) {
 	settings := map[string]json.RawMessage{}
 	if len(old) > 0 {
 		if err := json.Unmarshal(old, &settings); err != nil || settings == nil {
@@ -117,6 +160,9 @@ func patchClaude(old []byte, endpoint, key string) ([]byte, error) {
 	}
 	for k, v := range managed {
 		env[k], _ = json.Marshal(v)
+	}
+	if err := patchProxy(env, p); err != nil {
+		return nil, err
 	}
 	settings["env"], _ = json.Marshal(env)
 	return json.MarshalIndent(settings, "", "  ")
@@ -161,13 +207,22 @@ func Configure(cfg config.Config, dir string, mode Mode, w io.Writer) error {
 	if err != nil {
 		return err
 	}
+	p := proxyEnv{ca: proxy.CAPath(dir)}
+	if cfg.Proxy.Enabled() {
+		p.url = "http://" + proxy.Address(cfg)
+		if mode == Apply {
+			if _, err := proxy.LoadAuthority(dir, cfg.Proxy.Hosts); err != nil {
+				return err
+			}
+		}
+	}
 	var edits []edit
 	for _, agent := range cfg.Agents {
 		if agent == config.OpenCode {
 			fmt.Fprintln(w, "opencode uses the agent-telemetry opencode launcher, no shared service changes")
 			continue
 		}
-		planned, err := plan(cfg, agent, home, key, mode)
+		planned, err := plan(cfg, agent, home, key, mode, p)
 		if err != nil {
 			return fmt.Errorf("%s: %w", agent, err)
 		}
@@ -192,7 +247,7 @@ func Configure(cfg config.Config, dir string, mode Mode, w io.Writer) error {
 	return nil
 }
 
-func plan(cfg config.Config, agent config.Agent, home, key string, mode Mode) ([]edit, error) {
+func plan(cfg config.Config, agent config.Agent, home, key string, mode Mode, p proxyEnv) ([]edit, error) {
 	path := settingsPath(agent, home)
 	backup := path + ".gateway.bak"
 	stamp := path + ".gateway.sha256"
@@ -217,7 +272,7 @@ func plan(cfg config.Config, agent config.Agent, home, key string, mode Mode) ([
 			return nil, fmt.Errorf("read backup: %w", err)
 		}
 	case agent == config.Claude:
-		next, err = patchClaude(old, fmt.Sprintf("http://127.0.0.1:%d/%s", cfg.Port, agent), key)
+		next, err = patchClaude(old, fmt.Sprintf("http://127.0.0.1:%d/%s", cfg.Port, agent), key, p)
 	default:
 		next, err = patchCodex(old, fmt.Sprintf("http://127.0.0.1:%d/%s", cfg.Port, agent), key)
 	}

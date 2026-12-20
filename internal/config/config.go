@@ -23,6 +23,7 @@ const (
 	DefaultPort          = 14320
 	DefaultBufferMiB     = 256
 	DefaultRetentionDays = 30
+	DefaultProxyPort     = 3128
 	maxDestinations      = 16
 )
 
@@ -76,8 +77,16 @@ type Config struct {
 	Rules        []Rule            `json:"rules,omitempty"`
 	PII          PII               `json:"pii,omitzero"`
 	BufferMiB    int               `json:"bufferMiB,omitempty"`
+	Proxy        Proxy             `json:"proxy,omitzero"`
 	Destinations []Destination     `json:"destinations"`
 }
+
+type Proxy struct {
+	Port  int      `json:"port,omitempty"`
+	Hosts []string `json:"hosts,omitempty"`
+}
+
+func (t Proxy) Enabled() bool { return len(t.Hosts) > 0 }
 
 type Rule struct {
 	Agent Agent             `json:"agent,omitempty"`
@@ -103,6 +112,7 @@ type Destination struct {
 
 var (
 	identifier = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_.-]{0,95}$`)
+	hostname   = regexp.MustCompile(`^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 	secretKey  = regexp.MustCompile(`(?i)password|secret|authorization|cookie|api.?key|access.?token|(^|[_.-])token$|bearer|private.?key`)
 )
 
@@ -254,6 +264,9 @@ func Load(path string) (Config, error) {
 	if c.BufferMiB == 0 {
 		c.BufferMiB = DefaultBufferMiB
 	}
+	if c.Proxy.Enabled() && c.Proxy.Port == 0 {
+		c.Proxy.Port = DefaultProxyPort
+	}
 	if err := c.validate(path); err != nil {
 		return c, err
 	}
@@ -284,7 +297,7 @@ func (c *Config) validate(path string) error {
 	case len(c.Rules) > 64 || len(c.Attributes) > 64 || len(c.Keep) > 256:
 		return errors.New("too many enrichment rules or fields")
 	}
-	if err := errors.Join(c.resolveAttributes(c.Attributes), c.PII.validate()); err != nil {
+	if err := errors.Join(c.resolveAttributes(c.Attributes), c.PII.validate(), c.validateProxy()); err != nil {
 		return err
 	}
 	for _, r := range c.Rules {
@@ -300,6 +313,28 @@ func (c *Config) validate(path string) error {
 	for i := range c.Destinations {
 		if err := c.validateDestination(&c.Destinations[i], path, queue, seen); err != nil {
 			return fmt.Errorf("destination %d: %w", i+1, err)
+		}
+	}
+	return nil
+}
+
+func (c Config) validateProxy() error {
+	t := c.Proxy
+	switch {
+	case !t.Enabled() && t.Port == 0:
+		return nil
+	case !t.Enabled():
+		return errors.New("proxy.port needs proxy.hosts")
+	case !slices.Contains(c.Agents, Claude):
+		return errors.New("proxy needs the claude agent")
+	case t.Port < 1024 || t.Port > 65535 || t.Port == c.Port:
+		return errors.New("proxy.port must be between 1024 and 65535 and differ from port")
+	case len(t.Hosts) > 32:
+		return errors.New("proxy.hosts must hold at most 32 hosts")
+	}
+	for i, h := range t.Hosts {
+		if !hostname.MatchString(h) || slices.Contains(t.Hosts[:i], h) {
+			return fmt.Errorf("proxy.hosts: invalid or duplicate host %q", h)
 		}
 	}
 	return nil

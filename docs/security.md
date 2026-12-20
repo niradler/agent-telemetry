@@ -15,7 +15,7 @@
 | Device config (endpoint, token, ingest password) | `~/.config/agent-telemetry/config.json` (mode 600) |
 | Token for live telemetry | also `~/.config/agent-telemetry/relay/config.yaml` (mode 600); agent config files hold none |
 | Agent auth header | the agent's own config (`~/.claude/settings.json`, `~/.codex/config.toml`) |
-| Tee proxy CA | `~/.config/agent-telemetry/certs` (mode 700) |
+| Proxy CA key | `.gateway/proxy-ca.key` next to the gateway config (mode 600), see [proxy.md](proxy.md) |
 
 Devices get only the OTLP token and the insert-only ingest password. They cannot read the data back.
 

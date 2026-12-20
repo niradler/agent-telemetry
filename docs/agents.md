@@ -9,7 +9,7 @@
 | OpenCode | 2.3.0 | not tested | Logs and traces, model duration derived from LLM.stream |
 
 On macOS 15 (2026-12-20) Claude Code under organization-managed settings that pin the logs and metrics endpoints sent
-only traces to the gateway; logs and metrics went to the pinned endpoints and reached the server through the tee proxy.
+only traces to the gateway; logs and metrics went to the pinned endpoints and reached the server through the proxy.
 
 See [gateway setup](gateway.md) for agent configuration and privacy defaults. OpenCode uses a standalone launcher to avoid changing the shared service. [Upstream export documentation](https://opencode.ai/docs/troubleshooting/#export-telemetry).
 
@@ -30,7 +30,7 @@ Setup sets `CLAUDE_CODE_ENABLE_TELEMETRY`, `CLAUDE_CODE_ENHANCED_TELEMETRY_BETA`
 endpoint, auth header and `host.name`. With `--log-content` it adds `OTEL_LOG_USER_PROMPTS` and `OTEL_LOG_TOOL_DETAILS`.
 
 Organization-managed settings override user settings. If your organization pins the metrics or logs endpoint, Claude
-Code sends those signals there and only traces reach you; use the [tee proxy](tee-proxy.md) to keep a copy. To check,
+Code sends those signals there and only traces reach you; use the [proxy](proxy.md) to keep a copy. To check,
 look for `OTEL_EXPORTER_OTLP_*` keys in `~/.claude/remote-settings.json` or the managed settings file.
 
 ## Codex

@@ -89,6 +89,7 @@ All commands accept `--config file.json`. Relative storage paths resolve beside 
 | attributes | String metadata under custom.*. Use literals or `${env:TEAM_NAME}` for non-sensitive labels. Never reference credentials |
 | rules | Optional agent and event matches. add attaches custom attributes to records or metric data points |
 | keep, redact | Keys to bring back from the sensitive default, and keys to drop. Redaction takes priority. Use custom.team to suppress that label |
+| proxy | `hosts` an organization pins Claude Code telemetry to, and an optional `port` (3128). See [Proxy for pinned telemetry](proxy.md) |
 | pii | Value filters: `off` disables built-ins (email, ip, home, token), `patterns` adds named regular expressions. See [Choose what is sent](customize.md) |
 | destinations | Up to 16 unique named routes. Each may restrict agents, signals and events and add attributes or redact more fields |
 
@@ -125,9 +126,9 @@ gateway_spans contains all spans. gateway_inference selects Claude model request
 
 ## Lifecycle
 
-`install` registers per-user startup using a Windows logon task, Linux systemd user service, or macOS LaunchAgent. Test foreground operation first. Login services may lack environment variables available in a terminal. `uninstall` disables startup on Windows and Linux or unloads the current macOS job. Retained service files and databases are not erased. Stop running processes before changing configuration. Use `restore` with the original agents selected to restore backed-up settings. If the agent file changed independently, the gateway refuses to overwrite it. Inspect the adjacent .gateway.bak file. Writes are atomic per file, not across files. Previously absent settings restore to empty settings.
+`install` registers per-user startup using a Windows logon task, Linux systemd user service, or macOS LaunchAgent, for the gateway and, when `proxy` is configured, for `agent-telemetry proxy`. Test foreground operation first. Login services may lack environment variables available in a terminal. `uninstall` disables startup and removes the systemd unit or LaunchAgent file (Windows keeps the disabled task). Databases are not erased. Stop running processes before changing configuration. Use `restore` with the original agents selected to restore backed-up settings. If the agent file changed independently, the gateway refuses to overwrite it. Inspect the adjacent .gateway.bak file. Writes are atomic per file, not across files. Previously absent settings restore to empty settings.
 
-The gateway refuses unmanaged Codex OTEL blocks or conflicting Claude endpoints/headers. Keep existing managed policy intact. The [legacy client](client.md) remains available for SSH tunnels, transcript imports and explicitly authorized tee setups. Do not run two configurators against the same agent.
+The gateway refuses unmanaged Codex OTEL blocks or conflicting Claude endpoints/headers. Keep existing managed policy intact. The [legacy client](client.md) remains available for SSH tunnels and transcript imports. Do not run two configurators against the same agent.
 
 ## Extending
 

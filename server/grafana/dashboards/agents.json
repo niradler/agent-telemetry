@@ -1493,7 +1493,7 @@
     },
     {
       "type": "row",
-      "title": "Claude Code OTel metrics (teed from org export)",
+      "title": "Claude Code OTel metrics (copied from org export)",
       "collapsed": true,
       "gridPos": {
         "w": 24,
