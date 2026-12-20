@@ -837,8 +837,8 @@
     },
     {
       "id": 12,
-      "title": "Skill footprint / Largest files with repeat use",
-      "description": "Current local SKILL.md file size multiplied by distinct sessions with a call or reference. Use this to prioritize review. It is neither measured token use nor execution time. Unknown and ambiguous sizes are excluded.",
+      "title": "Skill size across repeat sessions",
+      "description": "Estimated total assumes one full copy of the current SKILL.md per distinct session with an invocation or file reference. References do not confirm a full read. Actual context usage can differ. Excludes unknown and ambiguous sizes.",
       "type": "table",
       "datasource": {
         "type": "grafana-clickhouse-datasource",
@@ -860,7 +860,7 @@
           "editorType": "sql",
           "format": 1,
           "queryType": "table",
-          "rawSql": "SELECT label AS Skill, countIf(kind='skill') AS Invoked,countIf(kind='skill_file') AS Refs,uniqExact(session_key) AS Sessions, max(skill_bytes)/1024 AS `File KiB`,round(max(skill_bytes)*uniqExact(session_key)/1024,1) AS `KiB x sessions` FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind IN ('skill','skill_file') GROUP BY label HAVING max(skill_bytes)>0 AND Sessions>=2 ORDER BY max(skill_bytes)*uniqExact(session_key) DESC LIMIT 25"
+          "rawSql": "SELECT label AS Skill,max(skill_bytes) AS `File size`,uniqExact(session_key) AS Sessions,countIf(kind='skill') AS Invocations,countIf(kind='skill_file') AS `File references`,max(skill_bytes)*uniqExact(session_key) AS `Estimated total` FROM agents.observations WHERE source IN (${source:singlequote}) AND $__timeFilter(ts) AND kind IN ('skill','skill_file') GROUP BY label HAVING max(skill_bytes)>0 AND Sessions>=2 ORDER BY max(skill_bytes)*uniqExact(session_key) DESC LIMIT 25"
         }
       ],
       "options": {
@@ -894,19 +894,23 @@
           {
             "matcher": {
               "id": "byName",
-              "options": "File KiB"
+              "options": "File size"
             },
             "properties": [
               {
                 "id": "decimals",
                 "value": 1
+              },
+              {
+                "id": "unit",
+                "value": "bytes"
               }
             ]
           },
           {
             "matcher": {
               "id": "byName",
-              "options": "KiB x sessions"
+              "options": "Estimated total"
             },
             "properties": [
               {
@@ -919,10 +923,6 @@
                   "mode": "fixed",
                   "fixedColor": "#F6B866"
                 }
-              },
-              {
-                "id": "unit",
-                "value": "none"
               },
               {
                 "id": "decimals",
@@ -938,6 +938,10 @@
               {
                 "id": "custom.width",
                 "value": 240
+              },
+              {
+                "id": "unit",
+                "value": "bytes"
               }
             ]
           }
