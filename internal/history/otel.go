@@ -7,6 +7,7 @@ import (
 	"io"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/niradler/agent-telemetry/internal/config"
@@ -229,19 +230,24 @@ func (b *eventBuilder) addToolDetails(agent config.Agent, session string, ts int
 	case len(mcp) > 0:
 		o := mcp[0]
 		if o.Server != "" {
-			attrs = append(attrs, str("mcp_server.name", o.Server), str("mcp_server", o.Server))
+			attrs = append(attrs, str("mcp_server.name", o.Server))
 		}
 		if o.Label != "" {
 			attrs = append(attrs, str("mcp_tool.name", o.Label))
 		}
-		if agent == config.Codex {
-			attrs = append(attrs, str("tool_name", o.Method))
-		} else {
-			attrs = append(attrs, str("tool_name", "mcp_tool"))
-		}
+		// Keep identifiers only in the canonical fields so route redaction
+		// cannot be bypassed through a duplicate tool name.
+		attrs = append(attrs, str("tool_name", "mcp_tool"))
 		status, duration = o.Status, o.Duration
 	case len(tools) > 0:
-		attrs = append(attrs, str("tool_name", tools[0].Label))
+		label := tools[0].Label
+		if rest, ok := strings.CutPrefix(label, "mcp__"); ok {
+			if server, method, found := strings.Cut(rest, "__"); found {
+				attrs = append(attrs, str("mcp_server.name", safeLabel(server)), str("mcp_tool.name", safeLabel(method)))
+			}
+			label = "mcp_tool"
+		}
+		attrs = append(attrs, str("tool_name", label))
 		status, duration = tools[0].Status, tools[0].Duration
 	default:
 		o := commands[0]
@@ -256,9 +262,6 @@ func (b *eventBuilder) addToolDetails(agent config.Agent, session string, ts int
 		if o.Duration > duration {
 			duration = o.Duration
 		}
-	}
-	if len(mcp) > 0 && len(tools) > 0 && tools[0].Label != "" {
-		attrs = append(attrs, str("native_tool.name", tools[0].Label))
 	}
 	if status != "" {
 		attrs = append(attrs, str("success", detailSuccess(status)), str("status", status))
