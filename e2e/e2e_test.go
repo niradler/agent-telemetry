@@ -76,7 +76,11 @@ func writeConfig(t *testing.T, dir string, e env, port int, run string) string {
 	if e.otlpToken != "" {
 		collector["tokenEnv"] = "E2E_OTLP_TOKEN"
 	}
-	dests := []any{map[string]any{"name": "local", "type": "sqlite", "path": "events.sqlite"}, collector}
+	dests := []any{
+		map[string]any{"name": "analytics", "type": "duckdb", "path": "telemetry.duckdb", "retentionDays": 3650},
+		map[string]any{"name": "local", "type": "sqlite", "path": "events.sqlite"},
+		collector,
+	}
 	if e.ingestKey != "" {
 		dests = append(dests, map[string]any{"name": "archive", "type": "clickhouse", "endpoint": e.clickhouse, "user": "telemetry_ingest", "passwordEnv": "E2E_INGEST_PASSWORD"})
 	}
@@ -274,7 +278,7 @@ func TestLiveServer(t *testing.T) {
 	if e.ingestKey != "" {
 		session := "e2e-" + rand.Text()
 		seedHistory(t, home, session)
-		t.Log(cli(t, bin, config, vars, "history", "--to", "archive"))
+		t.Log(cli(t, bin, config, vars, "history", "--to", "archive,analytics"))
 		sum := sha256.Sum256([]byte("claude\x00" + session))
 		key := hex.EncodeToString(sum[:16])
 		got := query(t, e, fmt.Sprintf("SELECT sum(prompts), sum(tools), sum(input_tokens) FROM agents.history_events FINAL WHERE session_key = '%s'", key))
@@ -305,6 +309,7 @@ func TestLiveServer(t *testing.T) {
 	if leaked != "0" {
 		t.Fatalf("private fields reached the server: %s", leaked)
 	}
+
 	if e.ingestKey != "" {
 		batches := fmt.Sprintf("SELECT count() FROM agents.gateway_batches FINAL WHERE agent = 'claude' AND position(payload, '%s') > 0", run)
 		waitFor(t, 60*time.Second, func() bool { return query(t, e, batches) == "3" })
@@ -324,7 +329,7 @@ func TestLiveServer(t *testing.T) {
 		t.Fatalf("status: %s", status)
 	}
 	report := cli(t, bin, config, vars, "report")
-	if !strings.Contains(report, "claude") {
+	if !strings.Contains(report, "claude") || !strings.Contains(report, "analytics") {
 		t.Fatalf("report: %s", report)
 	}
 }

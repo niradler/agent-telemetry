@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -89,6 +92,11 @@ func TestReceiverRejectsBadRequests(t *testing.T) {
 	g, cancel := start(t, cfg, filepath.Join(t.TempDir(), "q.sqlite"))
 	defer func() { cancel(); g.Close() }()
 	h := g.Handler("key")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/report", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("SQLite report HTTP status: %d", w.Code)
+	}
 	cases := []struct {
 		name, path, key, body string
 		want                  int
@@ -181,6 +189,67 @@ func TestOpenCodeSpansAreFilteredPerRoute(t *testing.T) {
 	}
 }
 
+func TestDuckDBAndClickHouseWorkTogether(t *testing.T) {
+	credential := rand.Text()
+	t.Setenv("TEST_CH_PASSWORD", credential)
+	var offline atomic.Bool
+	offline.Store(true)
+	var mu sync.Mutex
+	var batches []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-ClickHouse-User") != "telemetry_ingest" || r.Header.Get("X-ClickHouse-Key") != credential {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if offline.Load() {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		mu.Lock()
+		batches = append(batches, string(body))
+		mu.Unlock()
+	}))
+	defer server.Close()
+
+	dir := t.TempDir()
+	local := config.Destination{Name: "local", Type: config.DuckDB, Path: filepath.Join(dir, "telemetry.duckdb"), RetentionDays: 3650}
+	company := config.Destination{Name: "company", Type: config.ClickHouse, Endpoint: server.URL, User: "telemetry_ingest", PasswordEnv: "TEST_CH_PASSWORD"}
+	cfg := config.Config{Agents: []config.Agent{config.Claude}, BufferMiB: 4, Destinations: []config.Destination{local, company}}
+	g, cancel := start(t, cfg, filepath.Join(dir, "queue.sqlite"))
+	defer func() { cancel(); g.Close() }()
+	h := g.Handler("k")
+	if code := post(h, "/claude/v1/logs", "k", sample, false); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	eventually(t, func() bool {
+		var n int
+		_ = g.routes[0].sink.(*sink.Local).DB.QueryRow("SELECT count(*) FROM gateway_logs").Scan(&n)
+		return n == 1 && g.pending(t) == 1
+	})
+	var localLogs int
+	if err := g.routes[0].sink.(*sink.Local).DB.QueryRow("SELECT count(*) FROM gateway_logs").Scan(&localLogs); err != nil || localLogs != 1 {
+		t.Fatalf("local DuckDB logs while ClickHouse is down: %d %v", localLogs, err)
+	}
+
+	offline.Store(false)
+	eventually(t, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(batches) == 1 && g.pending(t) == 0
+	})
+	mu.Lock()
+	body := batches[0]
+	mu.Unlock()
+	if !strings.HasPrefix(body, "INSERT INTO agents.gateway_batches FORMAT JSONEachRow\n") || !strings.Contains(body, `"agent":"claude"`) || !strings.Contains(body, `"signal":"logs"`) {
+		t.Fatalf("ClickHouse batch: %s", body)
+	}
+}
+
 func TestThreeAgentLoad(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Config{Agents: []config.Agent{config.OpenCode, config.Codex, config.Claude}, BufferMiB: 16}
@@ -208,4 +277,62 @@ func TestThreeAgentLoad(t *testing.T) {
 		}
 	}
 	t.Logf("30,000 records, 2 local stores, acked in %s, drained in %s", acked, time.Since(began))
+}
+
+func TestDeploymentDelivery(t *testing.T) {
+	t.Setenv("OTLP_TOKEN", "test-only")
+	for _, tc := range []struct {
+		example        string
+		local, company bool
+	}{{"local", true, false}, {"company", false, true}, {"local-and-company", true, true}} {
+		t.Run(tc.example, func(t *testing.T) {
+			var calls atomic.Int32
+			collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				if err != nil || r.URL.Path != "/v1/logs" || r.Header.Get("Authorization") != "Bearer test-only" ||
+					!bytes.Contains(body, []byte("allowed")) || bytes.Contains(body, []byte("private")) {
+					t.Error("unexpected collector request")
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				calls.Add(1)
+			}))
+			defer collector.Close()
+			cfg, err := config.Load(filepath.Join("..", "..", "examples", tc.example+".json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			for i := range cfg.Destinations {
+				d := &cfg.Destinations[i]
+				switch d.Type {
+				case config.SQLite:
+					d.Path = filepath.Join(dir, "events.sqlite")
+				case config.OTLP:
+					d.Endpoint = collector.URL
+				default:
+					t.Fatalf("unexpected destination type %s", d.Type)
+				}
+			}
+			g, cancel := start(t, cfg, filepath.Join(dir, "queue.sqlite"))
+			defer func() { cancel(); g.Close() }()
+			if code := post(g.Handler("k"), "/claude/v1/logs", "k", sample, false); code != http.StatusOK {
+				t.Fatal(code)
+			}
+			eventually(t, func() bool { return g.delivered() == len(cfg.Destinations) && g.pending(t) == 0 })
+			if (calls.Load() == 1) != tc.company || calls.Load() > 1 {
+				t.Fatalf("collector calls: %d", calls.Load())
+			}
+			locals := g.live()
+			if (len(locals) == 1) != tc.local {
+				t.Fatalf("local destinations: %d", len(locals))
+			}
+			if tc.local {
+				var n int
+				if err := locals["local"].QueryRow("SELECT count(*) FROM gateway_logs WHERE name='allowed' AND details NOT LIKE '%private%'").Scan(&n); err != nil || n != 1 {
+					t.Fatalf("local records=%d err=%v", n, err)
+				}
+			}
+		})
+	}
 }

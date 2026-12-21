@@ -115,7 +115,21 @@ func Status(ctx context.Context, cfg config.Config, dir string, w io.Writer) err
 
 var reportClient = &http.Client{Timeout: 15 * time.Second}
 
+// DuckDB holds an exclusive file lock while serving. SQLite supports a
+// concurrent reader, so it needs no HTTP reporting surface.
+func needsReportServer(cfg config.Config) bool {
+	for _, d := range cfg.Destinations {
+		if d.Type == config.DuckDB {
+			return true
+		}
+	}
+	return false
+}
+
 func Report(ctx context.Context, cfg config.Config, dir string, w io.Writer) error {
+	if !needsReportServer(cfg) {
+		return report.Write(ctx, w, cfg.Destinations, report.Live{})
+	}
 	key, err := state.ExistingKey(dir)
 	if errors.Is(err, state.ErrNoReceiverKey) {
 		return report.Write(ctx, w, cfg.Destinations, nil)

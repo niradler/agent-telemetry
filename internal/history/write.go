@@ -103,10 +103,12 @@ func writeClickHouse[T any](ctx context.Context, d config.Destination, table str
 
 func selectRoutes(cfg config.Config, targets string) (dests, otel []config.Destination, err error) {
 	names := strings.Split(targets, ",")
+	found := map[string]bool{}
 	for _, d := range cfg.Destinations {
 		if !slices.Contains(names, d.Name) {
 			continue
 		}
+		found[d.Name] = true
 		if d.Type == config.OTLP {
 			if !config.Matches(d.Signals, config.Logs) {
 				return nil, nil, fmt.Errorf("%s: OTel history needs a route that accepts logs", d.Name)
@@ -118,8 +120,27 @@ func selectRoutes(cfg config.Config, targets string) (dests, otel []config.Desti
 			return nil, nil, errors.New("history requires dedicated database routes without live event or signal filters")
 		}
 		dests = append(dests, d)
+		if d.Type == config.SQLite || d.Type == config.DuckDB {
+			otel = append(otel, d)
+		}
+	}
+	for _, name := range names {
+		if name != "" && !found[name] {
+			return nil, nil, fmt.Errorf("unknown route %q", name)
+		}
 	}
 	return dests, otel, nil
+}
+
+func validateImportTargets(dests, otel []config.Destination, targets string, dry bool) error {
+	unique := map[string]bool{}
+	for _, d := range append(append([]config.Destination{}, dests...), otel...) {
+		unique[d.Name] = true
+	}
+	if (!dry || targets != "") && (len(unique) == 0 || len(unique) != len(strings.Split(targets, ","))) {
+		return errors.New("select route names with --to local,analytics")
+	}
+	return nil
 }
 
 func Import(ctx context.Context, cfg config.Config, dir, targets string, before time.Time, dry, details bool, w io.Writer) error {
@@ -127,11 +148,11 @@ func Import(ctx context.Context, cfg config.Config, dir, targets string, before 
 	if err != nil {
 		return err
 	}
-	if (!dry || targets != "") && len(dests)+len(otel) != len(strings.Split(targets, ",")) {
-		return errors.New("select route names with --to local,analytics")
+	if err := validateImportTargets(dests, otel, targets, dry); err != nil {
+		return err
 	}
 	started := time.Now()
-	scan, err := collect(ctx, cfg.Agents, details || len(otel) > 0)
+	scan, err := collect(ctx, cfg.Agents, details)
 	if err != nil {
 		return err
 	}

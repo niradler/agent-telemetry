@@ -8,7 +8,7 @@ import (
 	"github.com/niradler/agent-telemetry/internal/config"
 )
 
-const sample = `{"resourceLogs":[{"resource":{"attributes":[{"key":"user.email","value":{"stringValue":"private"}}]},"scopeLogs":[{"scope":{"name":"private"},"logRecords":[{"eventName":"allowed","timeUnixNano":"1700000000000000000","body":{"stringValue":"private"},"attributes":[{"key":"password","value":{"stringValue":"private"}},{"key":"model","value":{"stringValue":"model-a"}}]},{"eventName":"private"}]}]}]}`
+const sample = `{"resourceLogs":[{"resource":{"attributes":[{"key":"user.email","value":{"stringValue":"private"}}]},"scopeLogs":[{"scope":{"name":"private"},"logRecords":[{"eventName":"allowed","timeUnixNano":"1700000000000000000","body":{"stringValue":"private"},"attributes":[{"key":"directory","value":{"stringValue":"private"}},{"key":"password","value":{"stringValue":"private"}},{"key":"model","value":{"stringValue":"model-a"}}]},{"eventName":"private"}]}]}]}`
 
 func testConfig() config.Config {
 	return config.Config{

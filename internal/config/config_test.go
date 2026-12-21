@@ -166,3 +166,27 @@ func TestLoadProxy(t *testing.T) {
 		})
 	}
 }
+
+func TestDeploymentExamples(t *testing.T) {
+	t.Setenv("OTLP_TOKEN", "test-only")
+	for file, want := range map[string][]DestinationType{
+		"local": {SQLite}, "sqlite": {SQLite}, "company": {OTLP}, "local-and-company": {SQLite, OTLP},
+	} {
+		t.Run(file, func(t *testing.T) {
+			cfg, err := Load(filepath.Join("..", "..", "examples", file+".json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []DestinationType
+			for _, d := range cfg.Destinations {
+				got = append(got, d.Type)
+				if d.Type == OTLP && (d.TokenEnv != "OTLP_TOKEN" || !strings.HasPrefix(d.Endpoint, "https://")) {
+					t.Fatal("expected authenticated HTTPS collector")
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("got %v want %v", got, want)
+			}
+		})
+	}
+}

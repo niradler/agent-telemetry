@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,13 +35,13 @@ Usage: agent-telemetry <command> [--config agent-telemetry.json]
 Commands:
   init                     write a starter configuration
   validate                 check the configuration
-  apply [--dry-run]        point Claude Code and Codex at the gateway
+  apply [--dry-run]        point Claude Code, Codex and OpenCode at the gateway
   restore [--dry-run]      put back the agent settings saved by apply
   serve                    run the gateway in the foreground
   proxy                    run the HTTPS proxy that copies telemetry sent to proxy.hosts
   status                   print queue and delivery counters as JSON, and check the proxy
   report                   print local history and live batch summaries
-  history --to a,b [--details] [--before TIME]  import existing sessions: OTLP routes get OTel events, database routes get session tables
+  history --to a,b [--details] [--before TIME]  import existing sessions: OTLP routes get OTel events, local databases get OTel events and session tables, ClickHouse gets session tables
   install | uninstall      start the gateway (and the proxy) at login, or stop doing so
   opencode [-- args...]    run OpenCode with telemetry routed to the gateway
   version                  print the version
@@ -124,6 +126,11 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 	cfg, err := config.Load(opts.path)
 	if err != nil {
 		return err
+	}
+	for _, d := range cfg.Destinations {
+		if d.Type == config.DuckDB && !slices.Contains(sql.Drivers(), "duckdb") {
+			return errors.New("this build excludes DuckDB; choose SQLite or use the full build")
+		}
 	}
 	return dispatch(ctx, command, cfg, opts)
 }
@@ -213,7 +220,14 @@ func initConfig(path string, stdin io.Reader, stdout io.Writer) error {
 	if len(agents) == 0 {
 		return errors.New("select at least one agent")
 	}
-	kind := config.DestinationType(ask("Destination [sqlite/duckdb/otlp] (sqlite) "))
+	options := "sqlite/otlp"
+	if slices.Contains(sql.Drivers(), "duckdb") {
+		options = "sqlite/duckdb/otlp"
+	}
+	kind := config.DestinationType(ask("Destination [" + options + "] (sqlite) "))
+	if kind == config.DuckDB && !slices.Contains(sql.Drivers(), "duckdb") {
+		return errors.New("DuckDB requires the full build")
+	}
 	if kind == "" {
 		kind = config.SQLite
 	}

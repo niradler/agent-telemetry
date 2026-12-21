@@ -34,6 +34,9 @@ type Event struct {
 	Written uint64       `json:"cache_write"`
 	Tools   int          `json:"tools"`
 	Prompts int          `json:"prompts"`
+	Model   string       `json:"-"`
+	Branch  string       `json:"-"`
+	Cost    float64      `json:"-"`
 }
 type Scan struct {
 	extended  bool
@@ -60,12 +63,14 @@ type usageFields struct {
 type lineFields struct {
 	Cwd, Subtype                                        string
 	Type, Timestamp, SessionID, RequestID, PromptSource string
+	GitBranch                                           string
+	TotalCostUSD                                        float64
 	IsSidechain                                         bool
 	Message                                             json.RawMessage
 	Payload                                             json.RawMessage
 }
 type messageFields struct {
-	Cwd, Name              string
+	Cwd, Name, Model       string
 	Arguments, Input, Info json.RawMessage
 	ID, Role, Type         string
 	SessionID              string `json:"session_id"`
@@ -73,6 +78,7 @@ type messageFields struct {
 	Content                json.RawMessage
 	Usage                  *usageFields
 	Item                   json.RawMessage
+	Git                    struct{ Branch string }
 }
 
 func (s *Scan) parse(file string, agent config.Agent) error {
@@ -121,6 +127,10 @@ func (s *Scan) parse(file string, agent config.Agent) error {
 			s.Malformed++
 			continue
 		}
+		if !s.extended || !safeRef(r.Branch) {
+			r.Branch = ""
+		}
+		r.Model = modelLabel(r.Model)
 		s.countUsage(agent, m.Usage, mid, &r)
 		if r.Tools > 0 {
 			r.Kind = "tool"
@@ -186,6 +196,12 @@ func claudeLine(d lineFields, r *Event) (messageFields, string, string, error) {
 	if d.Type == "user" && m.Role == "user" && !result && !d.IsSidechain && d.PromptSource != "system" {
 		r.Prompts = 1
 	}
+	r.Model = m.Model
+	r.Branch = d.GitBranch
+	if d.Type == "cost-state" {
+		r.Kind = "cost"
+		r.Cost = d.TotalCostUSD
+	}
 	return m, mid, d.SessionID, nil
 }
 
@@ -202,6 +218,10 @@ func codexLine(d lineFields, r *Event) (messageFields, string, string, error) {
 		if session == "" {
 			session = m.SessionID
 		}
+	}
+	r.Model = m.Model
+	if m.Git.Branch != "" {
+		r.Branch = m.Git.Branch
 	}
 	if d.Type == "response_item" && slices.Contains(codexToolTypes, m.Type) {
 		r.Tools = 1
@@ -281,11 +301,17 @@ func (s *Scan) openCode(ctx context.Context, path string) error {
 }
 
 func (s *Scan) openCodeSessions(ctx context.Context, tx *sql.Tx, table string, seen map[string]bool) (map[string]bool, error) {
-	directory := "''"
+	directory, model, cost := "''", "''", "0"
 	if s.extended && hasColumn(ctx, tx, table, "directory") {
 		directory = "coalesce(directory,'')"
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT id,time_created,coalesce(tokens_input,0),coalesce(tokens_output,0),coalesce(tokens_cache_read,0),coalesce(tokens_cache_write,0),"+directory+" FROM "+table)
+	if s.extended && hasColumn(ctx, tx, table, "model") {
+		model = "coalesce(model,'')"
+	}
+	if s.extended && hasColumn(ctx, tx, table, "cost") {
+		cost = "CAST(coalesce(cost,0) AS REAL)"
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT id,time_created,coalesce(tokens_input,0),coalesce(tokens_output,0),coalesce(tokens_cache_read,0),coalesce(tokens_cache_write,0),"+directory+","+model+","+cost+" FROM "+table)
 	if err != nil {
 		return nil, fmt.Errorf("read OpenCode sessions: %w", err)
 	}
@@ -294,7 +320,7 @@ func (s *Scan) openCodeSessions(ctx context.Context, tx *sql.Tx, table string, s
 	for rows.Next() {
 		var id, dir string
 		r := Event{Agent: config.OpenCode, Kind: "session"}
-		if err := rows.Scan(&id, &r.TS, &r.Input, &r.Output, &r.Cached, &r.Written, &dir); err != nil {
+		if err := rows.Scan(&id, &r.TS, &r.Input, &r.Output, &r.Cached, &r.Written, &dir, &r.Model, &r.Cost); err != nil {
 			return nil, fmt.Errorf("read OpenCode session: %w", err)
 		}
 		if seen[id] {
@@ -302,6 +328,7 @@ func (s *Scan) openCodeSessions(ctx context.Context, tx *sql.Tx, table string, s
 		}
 		seen[id] = true
 		active[id] = true
+		r.Model = modelLabel(normalizeModel(r.Model))
 		r.TS /= 1000
 		r.Session = opaque("opencode", id)
 		r.ID = opaque(id, "session")
@@ -311,6 +338,40 @@ func (s *Scan) openCodeSessions(ctx context.Context, tx *sql.Tx, table string, s
 		s.Rows = append(s.Rows, r)
 	}
 	return active, rows.Err()
+}
+
+func safeRef(v string) bool {
+	if len(v) > 255 {
+		return false
+	}
+	for part := range strings.SplitSeq(v, "/") {
+		if part == "" || safeLabel(part) != part {
+			return false
+		}
+	}
+	return true
+}
+
+func modelLabel(v string) string {
+	if safeRef(v) {
+		return v
+	}
+	return ""
+}
+
+func normalizeModel(value string) string {
+	value = strings.TrimSpace(value)
+	if strings.HasPrefix(value, "{") {
+		var m struct{ ID, Model, Name string }
+		if json.Unmarshal([]byte(value), &m) == nil {
+			for _, candidate := range []string{m.ID, m.Model, m.Name} {
+				if candidate != "" {
+					return candidate
+				}
+			}
+		}
+	}
+	return value
 }
 
 func hasColumn(ctx context.Context, tx *sql.Tx, table, column string) bool {

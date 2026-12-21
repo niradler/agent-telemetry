@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "agents": ["claude", "codex", "opencode"],
+  "destinations": [
+    {
+      "name": "local",
+      "type": "sqlite",
+      "path": "telemetry.sqlite",
+      "retentionDays": 3650
+    }
+  ]
+}

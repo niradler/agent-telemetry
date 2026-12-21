@@ -51,7 +51,7 @@ func Decode(signal config.Signal, body []byte, isJSON bool) ([]byte, error) {
 
 var identityName = regexp.MustCompile(`(?i)^(user|enduser|organization)\.|(^|[._])account_(id|uuid)$`)
 
-var sensitiveName = regexp.MustCompile(`(?i)(^|[._])(prompt|prompts|completion|messages|instructions|input|output|response|result|args|arguments|parameters|text|content|command|body|message|error|toolcalls|tool_calls|object|reasoning|value|values|context|preview|reason|origin|query|url|url\.full|address|path|cwd|stdout|stderr|argv|stacktrace|email)(\.\d+)*$`)
+var sensitiveName = regexp.MustCompile(`(?i)(^|[._])(prompt|prompts|completion|messages|instructions|input|output|response|result|args|arguments|parameters|text|content|command|body|message|error|toolcalls|tool_calls|object|reasoning|value|values|context|preview|reason|origin|query|url|url\.full|address|path|directory|cwd|stdout|stderr|argv|stacktrace|email)(\.\d+)*$`)
 
 var droppedFields = []string{"body", "description", "message", "events", "links", "traceState", "schemaUrl", "exemplars", "metadata", "severityText", "entityRefs", "droppedAttributesCount"}
 
