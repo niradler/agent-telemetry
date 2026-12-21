@@ -1,6 +1,7 @@
 package history
 
 import (
+	"crypto/rand"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -15,11 +16,12 @@ import (
 )
 
 func TestImportToDuckDBAndClickHouseTogether(t *testing.T) {
-	t.Setenv("TEST_CH_PASSWORD", "clickhouse-secret")
+	credential := rand.Text()
+	t.Setenv("TEST_CH_PASSWORD", credential)
 	var mu sync.Mutex
 	rows := map[string][]string{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-ClickHouse-User") != "telemetry_ingest" || r.Header.Get("X-ClickHouse-Key") != "clickhouse-secret" {
+		if r.Header.Get("X-ClickHouse-User") != "telemetry_ingest" || r.Header.Get("X-ClickHouse-Key") != credential {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}

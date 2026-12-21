@@ -47,3 +47,11 @@ func TestUpgradeAndRetention(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexEventName(t *testing.T) {
+	const payload = `{"resourceLogs":[{"scopeLogs":[{"logRecords":[{"eventName":"event tools.rs:123","attributes":[{"key":"event.name","value":{"stringValue":"codex.tool_result"}}]}]}]}]}`
+	rows, err := ParseLogRows("batch", config.Codex, 1, payload)
+	if err != nil || len(rows) != 1 || rows[0].Name != "codex.tool_result" {
+		t.Fatalf("semantic name: %v %v", rows, err)
+	}
+}

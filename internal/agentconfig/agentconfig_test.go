@@ -2,6 +2,7 @@ package agentconfig
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/json"
 	"io"
 	"maps"
@@ -216,7 +217,12 @@ func TestApplyOpenCodeServiceEnv(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, []byte(`{"password":"keep-me"}`), 0o600); err != nil {
+	original := rand.Text()
+	initial, err := json.Marshal(map[string]string{"password": original})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, initial, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg := config.Config{Port: config.DefaultPort, Agents: []config.Agent{config.OpenCode}}
@@ -237,7 +243,7 @@ func TestApplyOpenCodeServiceEnv(t *testing.T) {
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Password != "keep-me" || got.Env["OTEL_EXPORTER_OTLP_ENDPOINT"] != "http://127.0.0.1:14320/opencode" ||
+	if got.Password != original || got.Env["OTEL_EXPORTER_OTLP_ENDPOINT"] != "http://127.0.0.1:14320/opencode" ||
 		got.Env["OTEL_EXPORTER_OTLP_HEADERS"] != "x-gateway-key="+key {
 		t.Fatal("unexpected OpenCode service settings")
 	}
@@ -252,7 +258,7 @@ func TestApplyOpenCodeServiceEnv(t *testing.T) {
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got.Password != "keep-me" || len(got.Env) != 0 {
+	if got.Password != original || len(got.Env) != 0 {
 		t.Fatal("OpenCode restore left managed env or lost settings")
 	}
 	if _, err := patchOpenCode([]byte(`{"env":{"OTEL_EXPORTER_OTLP_ENDPOINT":"http://127.0.0.1:4318"}}`), "http://127.0.0.1:14320/opencode", "k"); err == nil {

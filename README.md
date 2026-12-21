@@ -16,32 +16,22 @@ flowchart LR
 
 ## Getting started
 
-Build from source with Go 1.27.5 or newer, CGO enabled and a C compiler (DuckDB is linked statically; Windows needs UCRT MinGW-w64, see [Windows](docs/platforms/windows.md)).
+Choose [local SQLite](docs/gateway.md#local-setup), a [company collector](docs/gateway.md#company-distribution), or [both](examples/local-and-company.json). The same lightweight build supports all three choices. Only DuckDB requires the full build.
 
-```bash
-git clone https://github.com/niradler/agent-telemetry && cd agent-telemetry
-make build        # or: go build -o agent-telemetry ./cmd/agent-telemetry
+```sh
+go build -tags sqlite_only -trimpath -ldflags="-s -w" -o agent-telemetry ./cmd/agent-telemetry
 ```
 
-For a [small SQLite-only build and live SQL queries](docs/gateway.md#small-local-installation), use the local setup guide.
+For local use, put the binary on PATH and run these commands from a private directory. Accept the SQLite default in `init`.
 
-Put the binary on PATH, then work from a private directory outside the repository:
-
-```bash
-agent-telemetry init              # writes agent-telemetry.json
-agent-telemetry apply --dry-run   # shows the Claude Code / Codex settings it will change
+```sh
+agent-telemetry init
+agent-telemetry history --to primary
 agent-telemetry apply
-agent-telemetry serve             # or: agent-telemetry install, to start at login
+agent-telemetry serve
 ```
 
-Start a fresh Claude Code, Codex CLI or OpenCode session (plain `opencode` after `apply`), then:
-
-```bash
-agent-telemetry status            # per-route delivered, pending, failures
-agent-telemetry report            # local history and model request summary
-```
-
-Already have sessions on disk? Import their counters once: `agent-telemetry history --dry-run`, then `agent-telemetry history --to local`.
+Restart existing agents. Check delivery with `agent-telemetry status` and [query SQLite directly](docs/gateway.md#local-sql). See the [Windows guide](docs/platforms/windows.md) for silent startup.
 
 ## Features
 
@@ -51,14 +41,14 @@ Already have sessions on disk? Import their counters once: `agent-telemetry hist
 | Codex CLI | Yes | Yes | Yes |
 | OpenCode | Yes | Yes | Derived from span counts and durations |
 
-- **Private by default.** Log bodies, span events, links and incoming resource attributes are dropped; prompt, input, output, argument and identity attributes are dropped, and emails, IPs, home paths and tokens are scrubbed from the rest. [Choose what is sent](docs/customize.md) shows how to keep or remove more. Per-route `redact` removes more. Details: [privacy and failure behavior](docs/gateway.md#privacy-and-failure-behavior).
+- **Private by default.** Log bodies, span events, links and incoming resource attributes are dropped; prompt, input, output, argument and identity attributes are dropped, and emails, IPs, home paths and tokens are scrubbed from the rest. [Choose what is sent](docs/customize.md) shows how to keep or remove more. Per-route `redact` removes more. See [privacy and failure behavior](docs/gateway-reference.md#privacy-and-failure-behavior).
 - **Durable delivery.** Each request is filtered, then committed to a SQLite queue for every selected route before the agent gets a 200. Per-route workers retry with backoff and resume after a restart.
 - **Routes.** SQLite for live SQL, DuckDB for analytics, OTLP/HTTP for any collector, direct ClickHouse. Each route can select agents, signals and named events, and add or redact attributes.
 - **History import.** Claude Code projects, Codex sessions and OpenCode's database become usage rows (tokens, tools, prompts) with hashed session ids and no conversation text.
 - **Background service.** `install` registers a macOS LaunchAgent, a Linux systemd user unit or a Windows logon task under the current user.
 - **Reversible agent config.** `apply` changes only the keys it owns, marked by its receiver key; `restore` removes them and keeps every other change, including the agents' own.
 
-Configuration reference: [docs/gateway.md](docs/gateway.md) · [local example](examples/local.json) · [hybrid example](examples/hybrid.json) · [JSON Schema](examples/schema.json) · [storage choices](docs/storage.md)
+[Configuration reference](docs/gateway-reference.md) · [local example](examples/local.json) · [hybrid example](examples/hybrid.json) · [JSON Schema](examples/schema.json) · [storage choices](docs/storage.md)
 
 ### Optional server
 
@@ -82,7 +72,7 @@ Point a gateway route at the collector with `OTLP_TOKEN` from `server/.env` (see
 | [docs/architecture.md](docs/architecture.md) | Components, data flow, what each agent sends |
 | [docs/server.md](docs/server.md) | Running the server, exposing it safely, upgrades, retention |
 | [docs/client.md](docs/client.md) | Python client setup, transcript folders, uninstall |
-| [docs/platforms/](docs/platforms/) | macOS, Linux and Windows specifics and known issues |
+| [docs/platforms/](docs/platforms/) | Platform setup for macOS, Linux and Windows |
 | [docs/agents.md](docs/agents.md) | Per-agent support and what gets configured |
 | [docs/data-model.md](docs/data-model.md) · [docs/queries.md](docs/queries.md) | Tables, views and example queries |
 | [docs/mcp.md](docs/mcp.md) | Read-only ClickHouse and Grafana MCP access for agents |

@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -10,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -125,6 +127,11 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer) 
 	if err != nil {
 		return err
 	}
+	for _, d := range cfg.Destinations {
+		if d.Type == config.DuckDB && !slices.Contains(sql.Drivers(), "duckdb") {
+			return errors.New("this build excludes DuckDB; choose SQLite or use the full build")
+		}
+	}
 	return dispatch(ctx, command, cfg, opts)
 }
 
@@ -213,7 +220,14 @@ func initConfig(path string, stdin io.Reader, stdout io.Writer) error {
 	if len(agents) == 0 {
 		return errors.New("select at least one agent")
 	}
-	kind := config.DestinationType(ask("Destination [sqlite/duckdb/otlp] (sqlite) "))
+	options := "sqlite/otlp"
+	if slices.Contains(sql.Drivers(), "duckdb") {
+		options = "sqlite/duckdb/otlp"
+	}
+	kind := config.DestinationType(ask("Destination [" + options + "] (sqlite) "))
+	if kind == config.DuckDB && !slices.Contains(sql.Drivers(), "duckdb") {
+		return errors.New("DuckDB requires the full build")
+	}
 	if kind == "" {
 		kind = config.SQLite
 	}

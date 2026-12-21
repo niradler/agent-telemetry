@@ -297,8 +297,12 @@ func ParseLogRows(batchID string, agent config.Agent, received int64, payload st
 					attrJSON = string(rec.Attributes)
 				}
 				name := rec.EventName
-				if name == "" {
-					name = pickAttr(attrs, "event.name", "event_name")
+				// Codex may put a Rust source location in the OTLP record name.
+				// The semantic event name is carried by the filtered attributes.
+				if name == "" || (agent == config.Codex && strings.HasPrefix(name, "event ")) {
+					if semantic := pickAttr(attrs, "event.name", "event_name"); semantic != "" {
+						name = semantic
+					}
 				}
 				ts := parseTS(rec.TimeUnixNano)
 				if ts == 0 {

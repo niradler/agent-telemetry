@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "agents": [
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "destinations": [
+    {
+      "name": "local",
+      "type": "sqlite",
+      "path": "events.sqlite"
+    },
+    {
+      "name": "company",
+      "type": "otlp",
+      "endpoint": "https://collector.example.com",
+      "tokenEnv": "OTLP_TOKEN"
+    }
+  ]
+}
